@@ -1,0 +1,22 @@
+{
+  "luci-app-netpilot-next": {
+    "description": "NetPilot v0.9 diagnostics and quarantined OpenVPN imports",
+    "read": {
+      "ubus": {
+        "netpilot_next": [
+          "status",
+          "profiles",
+          "public_ips"
+        ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "netpilot_next": [
+          "openvpn_import",
+          "openvpn_delete"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+#!/bin/sh /etc/rc.common
+START=95
+STOP=10
+start() {
+  # A power cycle during an unconfirmed IP switch restores the old address.
+  [ ! -f /etc/netpilot/lan-migration/pending ] || /usr/libexec/netpilot/set-lan-ip.sh rollback >/tmp/netpilot-lan-boot-rollback.log 2>&1 || true
+  local mode
+  mode="$(uci -q get netpilot.main.proxy_mode || echo off)"
+  [ "$mode" = off ] || /usr/libexec/netpilot/apply-mode.sh "$mode" >/tmp/netpilot-start.log 2>&1
+}
+stop() {
+  /usr/libexec/netpilot/apply-mode.sh off >/dev/null 2>&1 || true
+}

@@ -1,0 +1,48 @@
+{
+  "luci-app-netpilot": {
+    "description": "NetPilot authenticated configuration APIs",
+    "read": {
+      "ubus": {
+        "netpilot": [
+          "status"
+        ],
+        "netpilot_plus": [
+          "monitor",
+          "routes"
+        ],
+        "netpilot_next": [
+          "status",
+          "profiles",
+          "public_ips"
+        ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "netpilot": [
+          "wan",
+          "wifi",
+          "mode",
+          "proxy",
+          "wireguard",
+          "server",
+          "add_peer",
+          "update_iran",
+          "confirm_lan"
+        ],
+        "netpilot_plus": [
+          "dhcp_save",
+          "reserve",
+          "unreserve",
+          "route_save",
+          "route_delete",
+          "reboot"
+        ],
+        "netpilot_next": [
+          "openvpn_import",
+          "openvpn_delete"
+        ]
+      }
+    }
+  }
+}

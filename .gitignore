@@ -1,0 +1,18 @@
+# Local secrets and runtime generated files
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.ovpn.local
+*.conf.local
+*.bak
+*.log
+*.swp
+*~
+__pycache__/
+.pytest_cache/
+node_modules/
+build/
+dist/

@@ -1,0 +1,3 @@
+config settings 'main'
+    option proxy_mode 'off'
+    option iran_auto_update '1'
