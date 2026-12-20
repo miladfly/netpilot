@@ -1,0 +1,7 @@
+{
+  "luci-app-netpilot-plus": {
+    "description": "NetPilot v0.8 secured monitoring and settings",
+    "read": {"ubus": {"netpilot_plus": ["monitor", "routes"]}},
+    "write": {"ubus": {"netpilot_plus": ["dhcp_save", "reserve", "unreserve", "route_save", "route_delete", "reboot"]}}
+  }
+}

@@ -1,0 +1,25 @@
+{
+ "services": [
+  {"id":"google","name":"Google / Drive / Meet","icon":"G","domains":["google.com","googleapis.com","gstatic.com","googleusercontent.com","googlevideo.com"]},
+  {"id":"instagram","name":"Instagram","icon":"◎","domains":["instagram.com","cdninstagram.com"]},
+  {"id":"whatsapp","name":"WhatsApp","icon":"W","domains":["whatsapp.com","whatsapp.net","wa.me"]},
+  {"id":"telegram","name":"Telegram","icon":"↗","domains":["telegram.org","t.me","telegram.me","tdesktop.com"],"cidrs":["91.108.4.0/22","91.108.8.0/22","91.108.12.0/22","91.108.16.0/22","91.108.20.0/22","91.108.56.0/22","149.154.160.0/20"]},
+  {"id":"youtube","name":"YouTube","icon":"▶","domains":["youtube.com","youtu.be","googlevideo.com","ytimg.com","youtubei.googleapis.com","youtube-nocookie.com"]},
+  {"id":"facebook","name":"Facebook / Messenger","icon":"f","domains":["facebook.com","fbcdn.net","fb.com","messenger.com"]},
+  {"id":"x","name":"X / Twitter","icon":"X","domains":["x.com","twitter.com","twimg.com","t.co"]},
+  {"id":"chatgpt","name":"ChatGPT / OpenAI","icon":"✦","domains":["chatgpt.com","openai.com","oaistatic.com","oaiusercontent.com"]},
+  {"id":"zoom","name":"Zoom","icon":"◧","domains":["zoom.us","zoom.com"]},
+  {"id":"bing","name":"Bing","icon":"B","domains":["bing.com","bing.net"]},
+  {"id":"perplexity","name":"Perplexity","icon":"✳","domains":["perplexity.ai","pplx.ai"]},
+  {"id":"steam","name":"Steam","icon":"◉","domains":["steampowered.com","steamcommunity.com","steamstatic.com","steamcontent.com"]}
+ ],
+ "countries":[
+  {"id":"ru","name":"روسیه","flag":"🇷🇺"},
+  {"id":"tr","name":"ترکیه","flag":"🇹🇷"},
+  {"id":"ae","name":"امارات","flag":"🇦🇪"},
+  {"id":"sa","name":"عربستان","flag":"🇸🇦"},
+  {"id":"af","name":"افغانستان","flag":"🇦🇫"},
+  {"id":"iq","name":"عراق","flag":"🇮🇶"},
+  {"id":"qa","name":"قطر","flag":"🇶🇦"}
+ ]
+}

@@ -1,0 +1,32 @@
+[
+  {
+    "file": "IRANSans-Regular.woff2",
+    "weight": 400,
+    "source_sha256": "85d3f00b624384938e67e6b01ffc2c99dd365a00c239fdd2bb69abb41f1235d9"
+  },
+  {
+    "file": "IRANSans-UltraLight.woff2",
+    "weight": 200,
+    "source_sha256": "3f2595287dea6eb9f95840837581515c79781e6a34367ed63711d6380bb85d96"
+  },
+  {
+    "file": "IRANSans-Light.woff2",
+    "weight": 300,
+    "source_sha256": "655661e0f63d8faf83de8059088dd260eaf872e4ef048b627a7bae2e7f774cc3"
+  },
+  {
+    "file": "IRANSans-Medium.woff2",
+    "weight": 500,
+    "source_sha256": "181a514a10ac73934ffd802676c1f6adb451d5b6b76ef7bfedb2332c10ca2fff"
+  },
+  {
+    "file": "IRANSans-Bold.woff2",
+    "weight": 700,
+    "source_sha256": "690804eb5735e213eb16156ed459714009ad9f1a6a4e21b2e48dc7b68d90d10a"
+  },
+  {
+    "file": "IRANSans-Black.woff2",
+    "weight": 900,
+    "source_sha256": "e3cadebed7e0f320f9b46fbc5ef99ca99513685baa80190c97d7db4ab4b2669d"
+  }
+]

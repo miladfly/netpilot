@@ -1,0 +1,1 @@
+IRANSans font files were supplied by the project owner for use in NetPilot. Converted to WOFF2 without subsetting. No open-source license is asserted for these files. Preserve the original font license and obtain any required redistribution permissions.
