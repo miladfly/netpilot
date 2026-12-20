@@ -1,8 +1,0 @@
-{
-  "admin/netpilot": {
-    "title": "NetPilot | مرکز کنترل شبکه",
-    "order": 5,
-    "action": {"type": "view", "path": "netpilot/console"},
-    "depends": {"acl": ["luci-app-netpilot"]}
-  }
-}

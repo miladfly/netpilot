@@ -1,8 +1,0 @@
-{
-  "admin/netpilot": {
-    "title": "NetPilot | پنل آسان روتر",
-    "order": 5,
-    "action": {"type": "view", "path": "netpilot/dashboard"},
-    "depends": {"acl": ["luci-app-netpilot"]}
-  }
-}
