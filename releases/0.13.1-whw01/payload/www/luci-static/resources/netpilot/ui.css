@@ -1,0 +1,73 @@
+/* NetPilot — responsive RTL dashboard, font stack uses local system fonts only */
+#np-root{color:#18243b;font-family:Tahoma,Arial,sans-serif;direction:rtl;min-height:650px}
+#np-root *{box-sizing:border-box}
+#np-root button,#np-root input,#np-root select{font:inherit}
+#np-root button{cursor:pointer}
+#np-root .np-root{min-height:100vh}
+#np-root{display:flex;direction:rtl;background:#f5f7fb;border-radius:20px;overflow:hidden;min-height:690px;border:1px solid #e5ebf5;box-shadow:0 10px 30px rgba(28,48,90,.06)}
+#np-root .np-sidebar{flex:0 0 228px;background:#0e203b;color:#e4edff;min-height:690px;padding:25px 15px;display:flex;flex-direction:column}
+#np-root .np-logo{display:flex;align-items:center;gap:10px;padding:3px 13px 30px;direction:ltr}
+#np-root .np-logo-mark{font-weight:800;font-size:23px;color:#fff;background:linear-gradient(135deg,#27caba,#2372ed);border-radius:13px;width:41px;height:41px;display:grid;place-items:center}
+#np-root .np-logo strong{font-family:Arial,sans-serif;font-size:23px;letter-spacing:-.6px;display:block}
+#np-root .np-logo small{font-size:10px;color:#b5c8df;letter-spacing:1px}
+#np-root .np-nav{display:flex;flex-direction:column;gap:7px}
+#np-root .np-nav-item{display:flex;align-items:center;gap:12px;width:100%;text-align:right;border:0;background:transparent;color:#a9bbd3;padding:12px 15px;border-radius:10px;transition:.15s}
+#np-root .np-nav-item:hover{background:#193a59;color:white}
+#np-root .np-nav-item.active{color:#fff;background:#2459ca;box-shadow:0 4px 12px rgba(0,0,0,.12)}
+#np-root .np-nav-icon{font-size:20px;min-width:24px;text-align:center}
+#np-root .np-sidebar-foot{margin-top:auto;padding:18px 8px 0;color:#8194af;font-size:11px;direction:ltr;text-align:center}
+#np-root .np-main{flex:1;min-width:0}
+#np-root .np-topbar{min-height:74px;display:flex;align-items:center;justify-content:space-between;padding:14px 29px;background:white;border-bottom:1px solid #e8edf6}
+#np-root .np-top-pills{display:flex;gap:10px;flex-wrap:wrap}
+#np-root .np-pill{display:inline-block;padding:8px 13px;border-radius:100px;font-size:12px;color:#38506e;background:#f0f4f9}
+#np-root .np-good{color:#09755c;background:#e3f7ed}
+#np-root .np-bad{color:#9e3c41;background:#fff0ef}
+#np-root .np-user{font-size:12px;color:#71839a}
+#np-root .np-brand-mobile{display:none;font-size:20px;font-weight:800;color:#2145a2}
+#np-root .np-content{padding:28px;max-width:1200px;margin:auto}
+#np-root .np-heading h2{font-size:24px;line-height:1.5;font-weight:800;margin:0;color:#15284c}
+#np-root .np-heading p{color:#7688a0;font-size:13px;margin:4px 0 24px}
+#np-root .np-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:18px}
+#np-root .np-metric{background:white;border:1px solid #e7edf5;border-radius:15px;padding:20px 16px;min-height:130px;display:flex;flex-direction:column;gap:11px}
+#np-root .np-metric-label{color:#76889c;font-size:12px}
+#np-root .np-metric strong{color:#162b51;font-size:19px;overflow-wrap:anywhere}
+#np-root .np-metric small{font-size:11px;color:#8795aa;overflow-wrap:anywhere;direction:auto}
+#np-root .np-metric-ok strong{color:#0a8e71}
+#np-root .np-metric-warn strong{color:#b8653d}
+#np-root .np-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-bottom:18px}
+#np-root .np-card{background:#fff;border:1px solid #e6edf6;border-radius:16px;overflow:hidden;box-shadow:0 3px 15px rgba(23,49,92,.03);min-width:0;margin-bottom:17px}
+#np-root .np-card-head{border-bottom:1px solid #f0f3f7;padding:20px 23px 17px}
+#np-root .np-card-head h3{font-size:16px;color:#1b3051;font-weight:800;margin:0}
+#np-root .np-card-head p{font-size:12px;color:#8596ac;margin:6px 0 0}
+#np-root .np-card-body{display:flex;flex-direction:column;gap:13px;padding:20px 23px}
+#np-root .np-route-viz{display:flex;align-items:center;justify-content:space-between;gap:4px;margin:8px 0 12px;flex-wrap:wrap}
+#np-root .np-route-point{border-radius:10px;background:#eef4ff;color:#29569e;font-size:11px;padding:12px 8px}
+#np-root .np-route-center{border:1px solid #bcdeff;background:#e5f7ff;color:#145c9a;padding:12px 8px;font-weight:800;border-radius:10px}
+#np-root .np-route-dests{display:flex;flex-direction:column;gap:7px;font-size:11px}
+#np-root .np-route-dests span{border-radius:8px;padding:8px;background:#f2f8f6;color:#28755e}
+#np-root .np-arr{color:#93a7c3;font-size:22px}
+#np-root .np-btn{border-radius:10px;border:1px solid #cbd8ed;background:#f5f8ff;color:#2454a5;font-weight:700;padding:12px 17px;font-size:13px;transition:.15s}
+#np-root .np-btn:hover{background:#e7f0ff}
+#np-root .np-btn.np-primary{background:linear-gradient(110deg,#2f69db,#2380d7);color:#fff;border:none;box-shadow:0 4px 12px rgba(45,105,218,.18)}
+#np-root .np-btn.np-primary:hover{filter:brightness(.95)}
+#np-root .np-btn.np-wide{width:100%;text-align:right;background:#f7f9fd}
+#np-root .np-note{background:#eff8ff;color:#33759e;font-size:12px;line-height:1.95;border-radius:11px;padding:12px 14px}
+#np-root .np-note-warn{color:#a56b28;background:#fff8e9}
+#np-root .np-field{display:flex;flex-direction:column;gap:8px;font-size:12px;font-weight:bold;color:#53667f}
+#np-root .np-field input,#np-root .np-field select{width:100%;border:1px solid #dbe3f0;background:#fbfcff;padding:12px 13px;color:#1e3352;border-radius:9px;outline:none;font-size:13px;min-height:44px;direction:ltr;text-align:left}
+#np-root .np-field input:focus,#np-root .np-field select:focus{border-color:#4a83f4;box-shadow:0 0 0 2px #e4efff}
+#np-root .np-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+#np-root .np-toggle{display:flex;align-items:center;gap:10px;font-size:13px;color:#50627b}
+#np-root .np-toggle input{width:17px;height:17px}
+#np-root .np-protocols{display:flex;gap:9px;flex-wrap:wrap;margin-bottom:20px}
+#np-root .np-protocol{border:1px solid #e0e8f5;border-radius:10px;background:white;padding:11px 14px;min-width:115px;display:flex;flex-direction:column;gap:7px}
+#np-root .np-protocol strong{font-size:12px;color:#2852a0}
+#np-root .np-protocol small{font-size:10px;color:#8999ad}
+#np-root .np-muted{font-size:12px;color:#7a8ba0;line-height:1.9}
+#np-root .np-body{font-size:13px;color:#5c708a;line-height:1.95}
+#np-root .np-explainer{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#np-root .np-explainer>div{padding:14px;background:#f6f9ff;border-radius:12px;font-size:12px}
+#np-root .np-explainer p{color:#7a8b9b}
+#np-root .np-server-icon{font-size:45px}
+@media(max-width:1100px){#np-root .np-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#np-root .np-sidebar{flex-basis:190px}#np-root .np-content{padding:19px}}
+@media(max-width:740px){#np-root{display:block;min-height:700px}#np-root .np-sidebar{min-height:0;display:block;padding:12px}#np-root .np-logo,#np-root .np-sidebar-foot{display:none}#np-root .np-nav{flex-direction:row;overflow-x:auto;gap:5px}#np-root .np-nav-item{white-space:nowrap;width:auto;padding:9px 11px;font-size:12px}#np-root .np-nav-icon{font-size:15px;min-width:auto}#np-root .np-topbar{padding:12px 15px;min-height:64px}#np-root .np-brand-mobile{display:block}#np-root .np-user{display:none}#np-root .np-content{padding:16px}#np-root .np-two{grid-template-columns:1fr}#np-root .np-heading h2{font-size:20px}#np-root .np-metric{min-height:105px;padding:14px}#np-root .np-card-body{padding:16px}#np-root .np-form-grid{grid-template-columns:1fr}#np-root .np-explainer{grid-template-columns:1fr}}

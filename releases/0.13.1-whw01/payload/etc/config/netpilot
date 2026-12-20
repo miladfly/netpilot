@@ -1,0 +1,7 @@
+config settings 'main'
+ option proxy_mode 'off'
+ option iran_auto_update '0'
+config failover 'failover'
+ option enabled '0'
+config bypass 'bypass'
+ option enabled '0'
