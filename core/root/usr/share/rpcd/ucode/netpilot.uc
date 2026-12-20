@@ -10,7 +10,7 @@ function result(ok, message, extra) {
     return r;
 }
 function run(argv) {
-    let p = fs.popen(argv, 'r');
+    let p = fs.popen(join(' ', map(argv, arg => "'" + replace(''+arg, /'/g, "'\\''") + "'")), 'r');
     if (!p) return null;
     let out = p.read('all');
     p.close();
@@ -37,7 +37,7 @@ function status() {
     let w6 = w['ipv6-address'] || [];
     let radios = [];
     c.foreach('wireless', 'wifi-device', function(s) {
-        radios.push({ name: s['.name'], band: s.band || s.hwmode || '?', disabled: s.disabled == '1' });
+        push(radios, { name: s['.name'], band: s.band || s.hwmode || '?', disabled: s.disabled == '1' });
     });
     let boardId = fs.readfile('/tmp/sysinfo/board_name') || '';
     let isVm = index(fs.readfile('/etc/openwrt_release') || '', 'x86/64') >= 0;
@@ -52,7 +52,7 @@ function status() {
     let packages = {};
     for (let x in ['sing-box','wg','openvpn','openconnect','xl2tpd']) packages[x] = !!run(['/bin/sh','-c','command -v ' + x + ' >/dev/null 2>&1 && echo yes']);
     return {
-        ok: true, version: '0.4.0',
+        ok: true, version: '0.10.0',
         hardware: { board_id:boardId, profile:profile, is_google:isGoogle,
                     wan_expected:isVm ? 'eth1' : (isGoogle ? 'eth0' : ''), lan_expected:isVm ? 'eth0' : (isGoogle ? 'eth1' : ''),
                     wan_device:configuredWan, lan_device:lanInterface,
@@ -95,6 +95,7 @@ function setWan(a) {
         c.set('network','wan','password',a.password);
     }
     c.commit('network');
+    ubus.call('network','reload',{});
     run(['/sbin/ifup','wan']);
     return result(true,'تنظیمات WAN ذخیره شد؛ اتصال در حال برقراری است');
 }
@@ -126,25 +127,31 @@ function setWifi(a) {
     c.set('wireless', a.radio, 'channel', a.channel);
     c.set('wireless', target, 'key', a.password);
     c.set('wireless', a.radio, 'disabled', a.enabled ? '0' : '1');
+    c.set('wireless', target, 'disabled', a.enabled ? '0' : '1');
     c.commit('wireless');
     run(['/sbin/wifi','reload']);
     return result(true,'وای‌فای اعمال شد؛ ممکن است لحظاتی اتصال قطع شود');
 }
 function setMode(a) {
-    if (index(['off','proxy','wireguard'], a.mode) < 0) return result(false,'حالت نامعتبر است');
+    if (index(['off','blocked','proxy','wireguard','openvpn','openconnect','awg','l2tp','pptp'], a.mode) < 0) return result(false,'حالت نامعتبر است');
     let c = openUci();
     ensure(c,'netpilot','main','settings');
+    let previousMode=c.get('netpilot','main','proxy_mode')||'off';
+    if(c.get('netpilot','failover')){c.set('netpilot','failover','enabled','0');c.commit('netpilot');}
     c.set('netpilot','main','proxy_mode',a.mode);
+    if(previousMode==a.mode && index(['wireguard','proxy','openvpn','openconnect','awg','l2tp','pptp'],a.mode)>=0)run(['/usr/libexec/netpilot/vpn-control.sh','stop',a.mode]);
     let txt = run(['/usr/libexec/netpilot/apply-mode.sh', a.mode]);
-    let ok = !!txt && index(txt,'ERROR:') < 0;
-    if (ok) c.commit('netpilot');
-    else { c.revert('netpilot'); run(['/usr/libexec/netpilot/apply-mode.sh', 'off']); }
+    let ok = !!txt && index(txt,'OK:') == 0;
+    if (ok) { if(c.get('netpilot','failover'))c.set('netpilot','failover','enabled','0'); c.commit('netpilot'); }
+    else { c.set('netpilot','main','proxy_mode','blocked'); c.commit('netpilot'); run(['/usr/libexec/netpilot/apply-mode.sh', 'blocked']); }
+    if(ok && a.mode!='off' && previousMode!=a.mode && index(['wireguard','proxy','openvpn','openconnect','awg','l2tp','pptp'],previousMode)>=0)run(['/usr/libexec/netpilot/vpn-control.sh','stop',previousMode]);
+    if(ok && a.mode=='off')for(let mode in ['wireguard','proxy','openvpn','openconnect','awg','l2tp','pptp'])run(['/usr/libexec/netpilot/vpn-control.sh','stop',mode]);
     return result(ok, txt || 'عملیات انجام نشد');
 }
 function saveProxy(a) {
     if (index(['vless','vmess','shadowsocks','trojan'],a.kind) < 0) return result(false,'پروتکل ناشناخته');
     if (!safeHost(a.server) || !port(a.port)) return result(false,'آدرس سرور یا پورت معتبر نیست');
-    if (!valid(a.secret,/^[^\r\n]{1,256}$/,256)) return result(false,'شناسه یا رمز معتبر نیست');
+    if (!valid(a.secret,/^[^\r\n]+$/,256)) return result(false,'شناسه یا رمز معتبر نیست');
     if (a.sni && !safeHost(a.sni)) return result(false,'SNI معتبر نیست');
     if (a.reality_key && !valid(a.reality_key,/^[A-Za-z0-9_-]{40,48}$/,48)) return result(false,'Reality Public Key معتبر نیست');
     let out = { type:a.kind, tag:'proxy', server:a.server, server_port:+a.port };
@@ -152,8 +159,15 @@ function saveProxy(a) {
         if (!valid(a.secret,/^[0-9a-fA-F-]{36}$/,36)) return result(false,'UUID معتبر نیست');
         out.uuid = a.secret;
     } else out.password = a.secret;
+    if (!valid(a.path||'/',/^[^\r\n]*$/,512)||!valid(a.service_name||'',/^[^\r\n]{0,128}$/,128)||(a.host&&!safeHost(a.host)))return result(false,'پارامتر Transport نامعتبر');
+    if (index(['tcp','ws','grpc','httpupgrade'],a.transport||'tcp')<0)return result(false,'Transport نامعتبر');
+    if(a.transport && a.transport!='tcp') {
+        out.transport={type:a.transport};
+        if(a.transport=='grpc')out.transport.service_name=a.service_name||'';
+        else {out.transport.path=a.path||'/';if(a.host)out.transport.headers={Host:a.host};}
+    }
     if (a.kind == 'shadowsocks') {
-        if (index(['chacha20-ietf-poly1305','aes-128-gcm','aes-256-gcm'],a.method) < 0) return result(false,'رمزنگاری Outline پشتیبانی نمی‌شود');
+        if (index(['chacha20-ietf-poly1305','aes-128-gcm','aes-256-gcm','2022-blake3-aes-128-gcm','2022-blake3-aes-256-gcm','2022-blake3-chacha20-poly1305'],a.method) < 0) return result(false,'رمزنگاری Outline پشتیبانی نمی‌شود');
         out.method = a.method;
     }
     if (a.kind == 'vmess') { out.security = 'auto'; out.alter_id = 0; }
@@ -167,12 +181,16 @@ function saveProxy(a) {
     }
     let cfg = {
         log:{level:'warn'},
-        dns:{servers:[{type:'udp',tag:'remote',server:'1.1.1.1',detour:'proxy'}],final:'remote',strategy:'ipv4_only'},
-        inbounds:[{type:'tun',tag:'netpilot-in',interface_name:'np-tun',address:['172.19.0.1/30'],auto_route:true,auto_redirect:true,strict_route:true,stack:'system'}],
+        dns:{servers:[{type:'udp',tag:'bootstrap',server:'1.1.1.1'},{type:'udp',tag:'remote',server:'1.1.1.1',detour:'proxy'}],final:'remote',strategy:'ipv4_only'},
+        inbounds:[{type:'tun',tag:'netpilot-in',interface_name:'np-tun',address:['172.19.0.1/30'],auto_route:false,auto_redirect:false,strict_route:true,mtu:1400,stack:'gvisor'}],
         outbounds:[out,{type:'direct',tag:'direct'}],
-        route:{auto_detect_interface:true,rules:[{action:'sniff'},{protocol:'dns',action:'hijack-dns'},{ip_is_private:true,action:'route',outbound:'direct'},{rule_set:['iran'],action:'route',outbound:'direct'}],rule_set:[{type:'local',tag:'iran',format:'binary',path:'/etc/netpilot/iran.srs'}],final:'proxy'}
+        route:{default_domain_resolver:'bootstrap',auto_detect_interface:false,rules:[{action:'sniff'},{protocol:'dns',action:'hijack-dns'}],rule_set:[],final:'proxy'}
     };
-    if (!fs.writefile('/etc/netpilot/sing-box.json.tmp', cfg)) return result(false,'خطا در ذخیره پیکربندی');
+    let outputIp=openUci().get('network','npout','ipaddr')||'192.168.42.1';
+    splice(cfg.route.rules,2,0,{source_ip_cidr:[outputIp+'/24'],action:'route',outbound:'proxy'});
+    if (!fs.stat('/etc/netpilot/iran.srs')) { cfg.route.rules = filter(cfg.route.rules, r => !r.rule_set); cfg.route.rule_set = []; }
+    if (a.validation_only) return result(true,'validated',{prepared:cfg});
+    if (!fs.writefile('/etc/netpilot/sing-box.json.tmp', sprintf('%J', cfg))) return result(false,'خطا در ذخیره پیکربندی');
     fs.chmod('/etc/netpilot/sing-box.json.tmp', 0o600);
     let test = run(['/usr/libexec/netpilot/check-proxy.sh']);
     return result(!!test && index(test,'OK:') == 0, test || 'اعتبارسنجی ناموفق');
@@ -182,19 +200,24 @@ function setWireguard(a) {
         !valid(a.public_key,/^[A-Za-z0-9+/]{43}=$/,44) ||
         !valid(a.address,/^[a-zA-Z0-9.:/]{5,49}$/,49) ||
         !safeHost(a.endpoint) || !port(a.port)) return result(false,'اطلاعات WireGuard معتبر نیست');
+    if(a.preshared_key && !valid(a.preshared_key,/^[A-Za-z0-9+/]{43}=$/,44))return result(false,'PresharedKey نامعتبر');
+    if(a.validation_only)return result(true,'validated',{prepared:{interface:{proto:'wireguard',auto:'0',private_key:a.private_key,addresses:[a.address]},peer:{public_key:a.public_key,preshared_key:a.preshared_key||'',endpoint_host:a.endpoint,endpoint_port:''+a.port,allowed_ips:['0.0.0.0/0'],route_allowed_ips:'0',persistent_keepalive:'25'}}});
     let c = openUci();
     ensure(c,'network','wgclient','interface');
     ensure(c,'network','npwgpeer','wireguard_wgclient');
     c.set('network','wgclient','proto','wireguard');
+    c.set('network','wgclient','auto','0');
     c.set('network','wgclient','private_key',a.private_key);
     c.set('network','wgclient','addresses',[a.address]);
     c.set('network','npwgpeer','public_key',a.public_key);
+    if(a.preshared_key) {if(!valid(a.preshared_key,/^[A-Za-z0-9+/]{43}=$/,44))return result(false,'PresharedKey نامعتبر');c.set('network','npwgpeer','preshared_key',a.preshared_key);}else c.delete('network','npwgpeer','preshared_key');
     c.set('network','npwgpeer','endpoint_host',a.endpoint);
     c.set('network','npwgpeer','endpoint_port',''+a.port);
     c.set('network','npwgpeer','allowed_ips',['0.0.0.0/0']);
     c.set('network','npwgpeer','route_allowed_ips','0');
     c.set('network','npwgpeer','persistent_keepalive','25');
     c.commit('network');
+    ubus.call('network','reload',{});
     run(['/usr/libexec/netpilot/setup-wg-firewall.sh']);
     run(['/sbin/ifup','wgclient']);
     return result(true,'پروفایل WireGuard ذخیره شد. برای فعال‌شدن Split Routing حالت WireGuard را انتخاب کنید');
@@ -225,8 +248,8 @@ return {
         wan: { args:{proto:'',ipaddr:'',netmask:'',gateway:'',username:'',password:'',dns1:'',dns2:''}, call:function(req) {return setWan(req.args);} },
         wifi: { args:{radio:'',ssid:'',password:'',enabled:true,channel:'',encryption:''},call:function(req) {return setWifi(req.args);} },
         mode: { args:{mode:''},call:function(req) {return setMode(req.args);} },
-        proxy: { args:{kind:'',server:'',port:'',secret:'',sni:'',method:'',flow:'',tls:true,reality_key:'',short_id:''},call:function(req) {return saveProxy(req.args);} },
-        wireguard: { args:{private_key:'',public_key:'',address:'',endpoint:'',port:''},call:function(req) {return setWireguard(req.args);} },
+        proxy: { args:{validation_only:false,kind:'',server:'',port:'',secret:'',sni:'',method:'',flow:'',tls:true,reality_key:'',short_id:'',transport:'tcp',path:'/',host:'',service_name:''},call:function(req) {return saveProxy(req.args);} },
+        wireguard: { args:{validation_only:false,private_key:'',public_key:'',address:'',endpoint:'',port:'',preshared_key:''},call:function(req) {return setWireguard(req.args);} },
         server: {call:function(){return createServer();}},
         add_peer: {args:{endpoint:'',name:''},call:function(req){return addPeer(req.args);}},
         update_iran: {call:function(){return updateIran();}},
