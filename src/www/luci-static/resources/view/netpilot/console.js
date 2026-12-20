@@ -1,0 +1,838 @@
+'use strict';
+'require view';
+'require rpc';
+'require ui';
+'require poll';
+
+/* NetPilot console. LuCI keeps the session and ACL; only the authenticated view is replaced. */
+const base = {};
+for (const [name,params] of Object.entries({
+ status:[],wan:['proto','ipaddr','netmask','gateway','username','password','dns1','dns2'],
+ wifi:['radio','ssid','password','enabled','channel','encryption'],
+ mode:['mode'],proxy:['kind','server','port','secret','sni','method','flow','tls','reality_key','short_id','transport','path','host','service_name'],
+ wireguard:['private_key','public_key','address','endpoint','port','preshared_key'],
+ server:[],add_peer:['endpoint','name'],update_iran:[],confirm_lan:[]
+})) base[name] = rpc.declare({object:'netpilot',method:name,params});
+const plus = {};
+for (const [name,params] of Object.entries({
+ monitor:[],routes:[],dhcp_save:['start','limit','leasetime'],
+ reserve:['mac','ip','name'],unreserve:['mac'],route_save:['target','route'],
+ route_delete:['target'],reboot:[]
+})) plus[name] = rpc.declare({object:'netpilot_plus',method:name,params});
+
+const next={};
+for (const [name,params] of Object.entries({status:[],profiles:[],public_ips:[],openvpn_import:['name','content'],openvpn_delete:['name']}))
+ next[name]=rpc.declare({object:'netpilot_next',method:name,params});
+const manager={};
+for(const [name,params] of Object.entries({state:[],subscription_add:['name','url'],subscription_refresh:['id'],subscription_delete:['id'],subscription_test:['id','connect','timeout'],link_import:['name','link'],server_peer_delete:['id'],device_route:['ip','route','mac'],profile_rename:['id','name'],bypass_save:['payload'],bypass_country:['country'],bypass_engine:[],system_status:[],system_log:[],profile_save:['name','mode','payload'],profile_connect:['id'],profile_delete:['id'],profile_failover:['enabled','primary','backup','failures','interval','timeout','recovery','return_mode','probe_method','probe_target'],diagnostic:['route','method','host'],install:['engine'],openvpn:['name','username','password'],native:['kind','server','username','password','certificate'],awg:['content'],output:['device','ip'],failover:['enabled','primary','backup'],support:['action','admin','duration'],limits:['ip','mac','rate','quota']}))manager[name]=rpc.declare({object:'netpilot_control',method:name,params});
+const setup={};
+for(const [name,params] of Object.entries({state:[],apply:['lan_ip','lan_mask','wan_proto','wan_ip','wan_mask','wan_gateway','wan_dns','pppoe_username','pppoe_password','hostname','timezone','password'],confirm:[],dns:['protect','servers'],backup:[],restore:['data'],health:[]}))setup[name]=rpc.declare({object:'netpilot_setup',method:name,params});
+let setupState={},healthResult=null,healthBusy=false,wizardStep=0;
+let subscriptionExpanded={},modalElement=null;
+let ovpnFile=null,ovpnFiles={},selectedProfiles={},bypassDraft=null,bypassTab='services',systemState={},systemLog='',connectBusy=false;
+let controlState={},diagnosticResult=null,diagnosticBusy=false,diagnosticRoute='active',diagnosticMethod='ping',diagnosticHost='1.1.1.1';
+const modeNames={off:'VPN خاموش',blocked:'VPN قطع؛ خروجی مسدود',wireguard:'WireGuard',proxy:'sing-box',openvpn:'OpenVPN',openconnect:'OpenConnect',awg:'AmneziaWG',l2tp:'L2TP',pptp:'PPTP'};
+const sections=[
+ ['dashboard','داشبورد','▦','نمای کلی'],['health','بررسی سلامت','✚','نمای کلی'],
+ ['vpn','مرکز VPN','◇','VPN و مسیر'],['routing','مسیریابی هوشمند','⇆','VPN و مسیر'],['bypass','Bypass و استثناها','↪','VPN و مسیر'],['vpnserver','VPN Server','⛨','VPN و مسیر'],
+ ['devices','دستگاه‌ها','▣','شبکه'],['dhcp','DHCP و IP ثابت','⌘','شبکه'],['internet','اینترنت و WAN','◎','شبکه'],['wifi','شبکه Wi-Fi','◉','شبکه'],
+ ['setup','راه‌اندازی و پشتیبان','✦','سیستم'],['security','امنیت و DNS','⬡','سیستم'],['remote','پشتیبانی از راه دور','⌁','سیستم'],['system','وضعیت سیستم','◷','سیستم'],['settings','تنظیمات','⚙','سیستم']
+];
+let current='dashboard',sys={},stats={},routeState={rules:[]},diagnostics={},storedProfiles=[],publicCheck=null,samples=[],previous=null,lastDiag=0;
+let formDrafts={},fontPreference='iransans',fontSizePreference='normal';
+let theme='dark', pendingFile=null, selectedDevice=null, loading=false, currentProtocol='wireguard';
+const $=id=>document.getElementById(id);
+/* Security: LuCI's E()/dom.append() assigns a lone string child through innerHTML.
+   Router data (profile names from subscriptions, system log, install log, error
+   messages) must never be parsed as HTML, so every child is normalised to a flat
+   array, where strings become text nodes. Do not call E() directly in this file. */
+function childrenOf(children){
+ if(children==null||children===false)return [];
+ if(Array.isArray(children))return children.flat(Infinity).filter(x=>x!=null&&x!==false).map(x=>typeof x==='object'?x:String(x));
+ if(typeof children==='object'||typeof children==='function')return children;
+ return [String(children)];
+}
+const node=(tag,cls,children)=>E(tag,{'class':cls},childrenOf(children));
+const el=(tag,attrs,children)=>E(tag,Object.fromEntries(Object.entries(attrs||{}).filter(([k,v])=>v!==false&&v!=null)),childrenOf(children));
+const txt=(v)=>String(v==null?'—':v);
+const value=(id)=>$(id)?.value?.trim()||'';
+function button(t,fn,cls='') {return el('button',{type:'button','class':'np-button '+cls,click:fn},t);}
+function hint(s,tone='') {return node('div','np-hint '+tone,s);}
+function formKey(id){return id.startsWith('diag-')?id:current+':'+(current==='vpn'?currentProtocol+':':'')+id;}
+function setField(id,val){formDrafts[formKey(id)]=val;const input=$(id);if(input)input.value=val;}
+function field(label,id,placeholder='',type='text',val='') {
+ const key=formKey(id),input=el('input',{id,placeholder,type,value:Object.prototype.hasOwnProperty.call(formDrafts,key)?formDrafts[key]:val,autocomplete:'off'});
+ input.addEventListener('input',e=>{formDrafts[key]=e.target.value;});
+ return node('label','np-field',[node('span','',label),input]);
+}
+function select(label,id,opts,selected) {
+ const key=formKey(id),input=el('select',{id},opts.map(o=>el('option',{value:o[0]},o[1])));
+ const draft=formDrafts[key],chosen=opts.some(o=>o[0]===draft)?draft:opts.some(o=>o[0]===selected)?selected:opts[0]?.[0]||'';
+ input.value=chosen;input.addEventListener('change',e=>{formDrafts[key]=e.target.value;});
+ return node('label','np-field',[node('span','',label),input]);
+}
+function importedFileName(file){
+ const name=file.name.slice(0,40);setField('profile-name',name);info('نام پروفایل از نام فایل تنظیم شد؛ در صورت نیاز آن را ویرایش کنید.');
+}
+function openProfiles(key){
+ current='vpn';currentProtocol=key||currentProtocol;draw();$('np-root')?.scrollTo?.({top:0});
+ $('np-saved-profiles')?.scrollIntoView({behavior:'smooth',block:'start'});
+}
+function activeProtocol(){const t=controlState.tunnel||{};return t.mode==='proxy'?(t.protocol==='shadowsocks'?'shadowsocks':'singbox'):t.mode&&!['off','blocked'].includes(t.mode)?t.mode:currentProtocol;}
+function card(title,subtitle,children,cls='') {
+ return node('section','np-card '+cls,[node('div','np-card-title',[node('h3','',title),subtitle?node('p','',subtitle):null]),node('div','np-card-content',children)]);
+}
+function heading(name,desc,actions) {return node('div','np-pagehead',[node('div','',[node('div','np-eyebrow','NETWORK CONTROL CENTER'),node('h1','',name),node('p','',desc)]),actions||null]);}
+function metric(title,number,meta,tone='',glyph='◈') {
+ return node('div','np-metric',[node('div','np-metric-top',[node('span','',title),node('span','np-metric-icon '+tone,glyph)]),node('div','np-metric-value',txt(number)),node('div','np-metric-meta',meta)]);
+}
+function fmtBytes(n) {
+ let x=Number(n);if(!Number.isFinite(x)||x<0)return '—';
+ if(x>=1e9)return (x/1e9).toFixed(2)+' GB';
+ if(x>=1e6)return (x/1e6).toFixed(1)+' MB';
+ if(x>=1e3)return (x/1e3).toFixed(0)+' KB';return Math.floor(x)+' B';
+}
+function rate(n) {let b=(Number(n)||0)*8/1e6;return b<10?b.toFixed(2)+' Mbps':b.toFixed(1)+' Mbps';}
+function info(msg,err=false) {
+ if(!document.body){ui.addNotification(null,el('p',{},msg),err?'danger':'info');return;}
+ let region=$('np-toasts');if(!region){region=el('div',{id:'np-toasts','aria-live':'polite'},[]);document.body.appendChild(region);}
+ const item=node('div','np-toast '+(err?'error':'success'),[node('span','',msg),button('×',()=>item.remove?.(),'np-toast-close')]);region.appendChild(item);setTimeout(()=>item.remove?.(),err?14000:7000);
+}
+function branding(){
+ document.title='NetPilot | '+(sections.find(s=>s[0]===current)?.[1]||'پنل مدیریت');
+ for(const old of document.querySelectorAll?.('link[rel="icon"],link[rel="shortcut icon"]')||[])old.remove();
+ const icon=document.createElement('link');icon.rel='icon';icon.type='image/svg+xml';icon.href=L.resource('netpilot/favicon.svg')+'?v=0130';document.head.appendChild(icon);
+}
+function hidePanelModal(){modalElement?.remove?.();modalElement=null;}
+function showPanelModal(title,contents,busy=false){
+ if(!document.body){if(ui.showModal)ui.showModal(title,contents);return;}
+ hidePanelModal();
+ const close=()=>{if(!busy)hidePanelModal();};
+ const panel=el('section',{class:'np-dialog',role:'dialog','aria-modal':'true','aria-label':title,tabindex:-1},[
+ node('header','np-dialog-head',[node('h2','',title),busy?null:el('button',{type:'button',class:'np-dialog-x','aria-label':'بستن پنجره',click:close},'×')]),
+ node('div','np-dialog-body',contents),node('footer','np-dialog-footer',[busy?node('span','spinning','در حال اجرا…'):el('button',{type:'button',class:'np-dialog-close',click:close},'بستن')])]);
+ modalElement=el('div',{class:'np-dialog-overlay '+theme,click:e=>{if(e.target===modalElement)close();},keydown:e=>{if(e.key==='Escape')close();}},panel);document.body.appendChild(modalElement);panel.focus?.();
+}
+async function connectProfile(id){
+ if(loading||connectBusy){info('درخواست دیگری در حال اجراست؛ کمی صبر کنید.');return;}
+ connectBusy=true;loading=true;
+ const name=(controlState.profiles||[]).find(p=>p.id===id)?.name||'VPN';
+ const steps={selected:'پروفایل انتخاب شد',guard:'محافظ خروجی فعال شد',prepared:'کانفیگ و موتور آماده شدند',routed:'مسیر و فایروال اعمال شدند',probe_ok:'آزمون واقعی HTTPS از تونل موفق بود',probe_failed:'آزمون HTTPS هنوز موفق نیست؛ وضعیت تونل را بررسی کنید',disconnected:'VPN قطع و پایش خودکار متوقف شد'};
+ showPanelModal(id?'در حال اتصال '+name:'در حال قطع VPN',[node('p','spinning','درخواست به روتر ارسال شد؛ نتیجهٔ مراحل واقعی پس از پایان نمایش داده می‌شود.')],true);
+ try{
+  const r=await manager.profile_connect(id);if(!r?.ok)throw Error(r?.message||'پاسخ نامعتبر');
+  await refresh(true);
+  showPanelModal(id?'نتیجهٔ اتصال '+name:'VPN قطع شد',[
+   ...(r.steps||[]).map(x=>node('div','np-connect-step',[node('span','',steps[x.stage]||x.stage),node('small','',x.time?new Date(x.time*1000).toLocaleTimeString('fa-IR'):'')])),
+   hint(id?(r.verified?'اتصال و آزمون اینترنت موفق بود.':'پروفایل انتخاب شد؛ اینترنت تونل هنوز تأیید نشده است.'):'VPN قطع شد.',r.verified===false&&id?'warn':'')]);
+ }catch(e){hidePanelModal();if(ui.hideModal)ui.hideModal();info('اتصال ناموفق: '+e.message,true);}finally{loading=false;connectBusy=false;}
+}
+async function execute(fn,args=[],callback) {
+ if(loading){info('درخواست دیگری در حال اجراست؛ کمی صبر کنید.');return;}
+ loading=true;
+ try {let r=await fn(...args);if(!r?.ok)throw Error(r?.message||'پاسخ نامعتبر');info(r.message||'انجام شد');if(r.warnings?.length)info('موارد مخصوص سیستم‌عامل یا مسیر کنار گذاشته شدند: '+r.warnings.join('، '));if(callback)await callback(r);lastDiag=0;await refresh(true);}
+ catch(e){info('عملیات ناموفق: '+e.message,true);}finally{loading=false;}
+}
+async function refresh(render=false) {
+ try{
+  const backgroundWasBusy=controlState.subscriptions?.test?.status==='running'||(controlState.subscriptions?.groups||[]).some(g=>['queued','loading'].includes(g.status));
+  const results=await Promise.all([base.status(),plus.monitor(),plus.routes(),manager.state()]);
+  sys=results[0]||{}; stats=results[1]||{};routeState=results[2]||{rules:[]};controlState=results[3]||{};
+  if (Date.now()-lastDiag>30000) {try{diagnostics=(await next.status())||{};lastDiag=Date.now();}catch(e){diagnostics={};}}
+  let now=Date.now();
+  if(previous && previous.device===stats.device && now>previous.now){
+   let dt=(now-previous.now)/1000;
+   let down=Math.max(0,(Number(stats.rx)||0)-previous.rx)/dt;
+   let up=Math.max(0,(Number(stats.tx)||0)-previous.tx)/dt;
+   samples.push({down,up});if(samples.length>48)samples.shift();
+  }
+  previous={now,device:stats.device,rx:Number(stats.rx)||0,tx:Number(stats.tx)||0};
+  if(current==='vpn'&&(backgroundWasBusy||controlState.subscriptions?.test?.status==='running'||(controlState.subscriptions?.groups||[]).some(g=>['queued','loading'].includes(g.status))))render=true;
+  if(current==='system'){try{systemState=await manager.system_status();}catch(e){}}
+  if(render||((current==='dashboard'||current==='devices'||current==='system')&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName)))draw();else paintStatus();
+ }catch(e){if(render)info('خواندن وضعیت روتر ناموفق بود: '+e.message,true);}
+}
+function paintStatus(){
+ let a=$('np-state-wan');if(a)a.textContent=sys.wan?.up?'اینترنت متصل':'اینترنت قطع';
+ let b=$('np-state-vpn');if(b)b.textContent=vpnLabel();
+}
+function nav(){return node('aside','np-sidebar',[
+ node('div','np-logo',[node('div','np-logo-ico',el('img',{src:L.resource('netpilot/favicon.svg'),alt:'NetPilot',width:39,height:39})),node('div','',[node('strong','','NetPilot'),node('small','','ROUTER OS')])]),
+ node('nav','np-nav',sections.flatMap((s,i)=>[i===0||sections[i-1][3]!==s[3]?node('div','np-nav-label',s[3]):null,button(node('span','np-nav-inner',[node('span','np-nav-symbol',s[2]),node('span','',s[1])]),()=>go(s[0]),'np-navitem '+(current===s[0]?'selected':''))])),
+ node('div','np-sidebar-bottom',[node('div','np-dotline',[node('i','',null),'Router • '+(sys.lan_ip||setupState.lan?.ip||'—')]),node('small','','NetPilot '+(setupState.version||'')+' · '+(setupState.target==='x86-64'?'VMware / x86':setupState.target==='whw01'?'Linksys WHW01':'OpenWrt'))])
+]);}
+function go(page){
+ current=page;draw();$('np-root')?.scrollTo?.({top:0});window.scrollTo?.(0,0);
+ if(page==='system')loadSystem();
+ if(page==='setup'||page==='security')loadSetup();
+ if(page==='health'&&!healthResult)runHealth();
+}
+async function loadSetup(){try{const r=await setup.state();if(r?.ok){setupState=r;draw();}}catch(e){}}
+async function runHealth(){
+ if(healthBusy)return;healthBusy=true;draw();
+ try{const r=await setup.health();if(!r?.ok)throw Error(r?.message||'خطا');healthResult=r;}
+ catch(e){info('بررسی سلامت ناموفق بود: '+e.message,true);}finally{healthBusy=false;draw();}
+}
+function themeSwitch(){return button(theme==='dark'?'☀ حالت روشن':'☾ حالت تاریک',()=>{theme=theme==='dark'?'light':'dark';try{localStorage.setItem('netpilot-theme',theme);}catch(e){}draw();},'np-ghost');}
+function headerBar(){return node('div','np-headerbar',[
+ node('div','np-breadcrumb','NetPilot  /  '+(sections.find(s=>s[0]===current)?.[1]||'داشبورد')),
+ node('div','np-header-actions',[node('span','np-pill '+(sys.wan?.up?'good':'bad'),[node('i','',null),el('span',{id:'np-state-wan'},sys.wan?.up?'اینترنت متصل':'اینترنت قطع')]),node('span','np-pill',[el('span',{id:'np-state-vpn'},vpnLabel())]),themeSwitch()])
+]);}
+function buildPlot(){
+ const boxWidth=850, height=208, pad=14;
+ let max=Math.max(250000,...samples.map(s=>Math.max(s.down,s.up)))*1.15;
+ let point=(arr,key)=>arr.map((s,i)=>{
+  let x=pad+(boxWidth-2*pad)*(arr.length<=1?0:i/(arr.length-1));
+  let y=height-pad-((s[key]||0)/max)*(height-2*pad);
+  return x.toFixed(1)+','+y.toFixed(1);
+ }).join(' ');
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('viewBox','0 0 850 208');svg.setAttribute('class','np-plot');svg.setAttribute('role','img');svg.setAttribute('aria-label','نمودار نرخ دانلود و آپلود WAN از زمان باز شدن صفحه');
+ [0.25,0.5,0.75].forEach(t=>{let l=document.createElementNS('http://www.w3.org/2000/svg','line');l.setAttribute('x1','0');l.setAttribute('x2','850');l.setAttribute('y1',String(height*t));l.setAttribute('y2',String(height*t));l.setAttribute('stroke','currentColor');l.setAttribute('stroke-opacity','.09');l.setAttribute('stroke-dasharray','4 6');svg.appendChild(l);});
+ if(samples.length>1){[['down','#43a0ff'],['up','#18b9a4']].forEach(([k,color])=>{
+  let l=document.createElementNS('http://www.w3.org/2000/svg','polyline');l.setAttribute('points',point(samples,k));l.setAttribute('fill','none');l.setAttribute('stroke',color);l.setAttribute('stroke-width','3.2');l.setAttribute('stroke-linejoin','round');l.setAttribute('stroke-linecap','round');svg.appendChild(l);
+ });}
+ return svg;
+}
+function flagForCountry(s){
+ if(!/^[A-Z]{2}$/.test(s||''))return '🌐';
+ return String.fromCodePoint(...s.split('').map(x=>127397+x.charCodeAt(0)));
+}
+async function probePublicIps(){
+ try {info('در حال بررسی IP از دو مسیر مستقل؛ نتیجه ممکن است با NAT یا VPN متفاوت باشد.');
+   const r=await next.public_ips();if(!r?.ok)throw Error(r?.message||'خطا');publicCheck=r;draw();
+ }catch(e){info('تست IP ناموفق: '+e.message,true);}
+}
+function vpnLabel(){
+ const t=controlState.tunnel||{};return ['off','blocked'].includes(t.mode||sys.mode)?(modeNames[t.mode||sys.mode]):((t.name||modeNames[sys.mode]||'VPN')+(t.health_ok?' · متصل':' · در انتظار تست'));
+}
+function vpnOverview(){
+ const t=controlState.tunnel||{},fo=controlState.failover||{},active=!['off','blocked'].includes(t.mode||'off'),health=active&&t.health_ok;
+ const peers=(controlState.profiles||[]),order=fo.profile_order||[];
+ return card('اتصال VPN فعال',health?'عبور HTTPS از همین تونل تأیید شده است':active?'انتخاب شده؛ برقراری اینترنت هنوز تأیید نشده':'خروجی اختصاصی فایروال مسدود است',[
+ node('div','np-grid-four',[
+ metric('پروفایل',active?(t.name||'اتصال قبلی'):modeNames[t.mode||'off'],modeNames[t.mode]||'VPN',health?'success':'neutral','◇'),
+ metric('سلامت تونل',health?'متصل':t.up?'رابط آماده؛ تست ناموفق':'قطع',t.device||'رابط فعالی نیست',health?'success':'danger','◉'),
+ metric('دریافت تونل',fmtBytes(t.rx||0),'ارسال: '+fmtBytes(t.tx||0),'info','↓'),
+ metric('Failover',fo.enabled?'فعال':'خاموش',order.map(id=>peers.find(p=>p.id===id)?.name||id).join(' ← ')||'بدون ترتیب پروفایل','violet','⇆')]),
+ node('div','np-inline',[node('span','np-pill','پروتکل: '+(t.protocol||'—')),node('span','np-pill',t.handshake_age!=null?'Handshake: '+t.handshake_age+' ثانیه قبل':'آخرین بررسی: '+(t.checked_at?new Date(t.checked_at*1000).toLocaleTimeString('fa-IR'):'انجام نشده')),button('مدیریت پروفایل‌ها',()=>openProfiles(activeProtocol()),'np-light'),active?button('قطع اتصال',()=>connectProfile(''),'np-outline-danger'):null])
+ ],'np-vpn-overview');
+}
+function diagnosticCard(){
+ const options=[['active','VPN فعال'],['wan','اینترنت مستقیم WAN'],...(controlState.profiles||[]).filter(p=>p.mode==='wireguard'||p.id===controlState.tunnel?.profile_id).map(p=>[p.id,p.name+' ('+(modeNames[p.mode]||p.mode)+')'])];
+ const route=select('مسیر تست','diag-route',options,options.some(x=>x[0]===diagnosticRoute)?diagnosticRoute:'active');
+ const method=select('نوع تست','diag-method',[['ping','Ping / ICMP'],['https','HTTPS / بررسی IP خروجی']],diagnosticMethod);
+ const host=field('مقصد IPv4 یا دامنه','diag-host','1.1.1.1','text',diagnosticHost);
+ route.querySelector('select').addEventListener('change',e=>{diagnosticRoute=e.target.value;});
+ method.querySelector('select').addEventListener('change',e=>{diagnosticMethod=e.target.value;});
+ host.querySelector('input').addEventListener('input',e=>{diagnosticHost=e.target.value;});
+ return card('تست مسیر و Ping','تست با رابط مشخص انجام می‌شود؛ VPN قطع به WAN برنمی‌گردد',[
+ node('div','np-form-grid',[route,method,host]),button(diagnosticBusy?'در حال تست…':'اجرای تست',async()=>{
+ if(diagnosticBusy)return;diagnosticRoute=value('diag-route');diagnosticMethod=value('diag-method');diagnosticHost=value('diag-host');diagnosticBusy=true;draw();
+ try{let r=await manager.diagnostic(diagnosticRoute,diagnosticMethod,diagnosticHost);if(!r?.ok)throw Error(r?.message||'خطا');diagnosticResult={...r,request:{route:diagnosticRoute,method:diagnosticMethod,host:diagnosticHost}};}catch(e){diagnosticResult={passed:false,output:e.message};}finally{diagnosticBusy=false;draw();}
+ },'np-primary'),
+ diagnosticResult?node('div','',[diagnosticResult.request?hint('نتیجه آخرین تست: '+diagnosticResult.request.method+' · '+((controlState.profiles||[]).find(p=>p.id===diagnosticResult.request.route)?.name||({wan:'اینترنت مستقیم',active:'اتصال فعال'}[diagnosticResult.request.route])||diagnosticResult.request.route)+' · '+diagnosticResult.request.host):null,hint(diagnosticResult.passed?'پاسخ از مسیر انتخاب‌شده دریافت شد':'تست موفق نبود؛ خروجی را بررسی کنید',diagnosticResult.passed?'':'warn'),node('pre','np-code',diagnosticResult.output||'بدون خروجی')]):null,
+ hint('برخی VPNهای مبتنی بر Proxy به ICMP پاسخ نمی‌دهند؛ برای آن‌ها HTTPS را انتخاب کنید. دریافت پاسخ Ping به‌تنهایی سلامت DNS یا وب را اثبات نمی‌کند. در تست دامنه، DNS توسط روتر حل می‌شود.')]);
+}
+function protocolProfiles(key){
+ const mode=['singbox','shadowsocks'].includes(key)?'proxy':key;
+ return (controlState.profiles||[]).filter(p=>p.mode===mode&&(key!=='shadowsocks'||p.protocol==='shadowsocks')&&(key!=='singbox'||p.protocol!=='shadowsocks'));
+}
+function selectedProfile(key){const list=protocolProfiles(key);return list.find(p=>p.id===selectedProfiles[key])||list.find(p=>p.id===controlState.tunnel?.profile_id)||list[0];}
+function savedProfileCard(){
+ const list=protocolProfiles(currentProtocol),active=controlState.tunnel?.profile_id;
+ const section=card('پروفایل‌های ذخیره‌شده','یک کانفیگ را انتخاب کنید؛ کلید و رمز در این فهرست نمایش داده نمی‌شود',[
+ list.length?node('div','np-profile-list',list.map(p=>node('article','np-profile-row '+(p.id===active?'active':''),[
+ node('div','np-profile-identity',[node('span','np-profile-symbol',p.mode==='wireguard'?'W':p.protocol.slice(0,1).toUpperCase()),node('div','',[node('strong','',p.name),node('small','np-mono',p.protocol+' · '+(p.endpoint||'کانفیگ فایل'))])]),
+ node('span','np-pill '+(p.id===active&&controlState.tunnel?.health_ok?'good':''),p.id===active?(controlState.tunnel?.health_ok?'متصل':'انتخاب‌شده؛ در انتظار تست'):'ذخیره‌شده'),
+ node('div','np-inline',[
+ button(p.id===active?'اتصال مجدد':'انتخاب و اتصال',()=>connectProfile(p.id),'np-small np-primary'),p.id===active?button('قطع',()=>connectProfile(''),'np-small np-outline-danger'):null,
+ button('تست',async()=>{if(p.mode!=='wireguard'&&p.id!==active)return info('برای تست این پروفایل ابتدا آن را متصل کنید.');diagnosticRoute=p.id;diagnosticMethod='https';diagnosticHost='1.1.1.1';diagnosticBusy=true;draw();try{diagnosticResult=await manager.diagnostic(p.id,'https','1.1.1.1');}catch(e){diagnosticResult={passed:false,output:e.message};}finally{diagnosticBusy=false;draw();$('diag-route')?.scrollIntoView({behavior:'smooth'});}},'np-small np-light'),
+ button('تغییر نام',()=>{const name=prompt('نام جدید پروفایل',p.name);if(name?.trim())execute(manager.profile_rename,[p.id,name.trim()]);},'np-small np-light'),
+ button('حذف',()=>{if(confirm('پروفایل '+p.name+' حذف شود؟'))execute(manager.profile_delete,[p.id]);},'np-small np-outline-danger')])
+ ]))):hint('هنوز پروفایلی برای این پروتکل ذخیره نشده است؛ از بخش افزودن کانفیگ استفاده کنید.')]);
+ section.id='np-saved-profiles';return section;
+}
+function saveProfile(mode,payload){
+ const name=value('profile-name');if(!name)return info('برای این کانفیگ یک نام مشخص وارد کنید، مثلاً WireGuard A.',true);
+ execute(manager.profile_save,[name,mode,JSON.stringify(payload)]);
+}
+function dnsGuardText(){
+ const d=setupState.dns;if(!d)return 'در حال دریافت…';
+ if(!d.protect)return 'خاموش؛ پرس‌وجوهای DNS روتر از اینترنت مستقیم ارسال می‌شوند';
+ if(['off','blocked'].includes(sys.mode))return 'آماده؛ با روشن شدن VPN، DNS روتر از داخل تونل ارسال می‌شود';
+ return 'فعال؛ DNS روتر از داخل تونل به '+(d.servers||[]).join('، ')+' ارسال می‌شود';
+}
+function dashboard(){
+ const last=samples[samples.length-1]||{down:0,up:0};
+ const w=sys.wan||{};
+ return node('div','np-page',[
+ heading('نمای کلی شبکه','سلامت اتصال، ترافیک زنده و وضعیت سرویس‌ها در یک نگاه',node('div','np-inline',[button('↻ تازه‌سازی',()=>refresh(true),'np-light'),button('🌐 بررسی IP عمومی',probePublicIps,'np-light'),button('⏻ راه‌اندازی مجدد',askReboot,'np-outline-danger')])),
+ setupState.ok&&!setupState.setup_done?node('div','np-onboard',[node('div','',[node('strong','','به NetPilot خوش آمدی 👋'),node('p','','در سه قدم روتر آماده می‌شود: آدرس شبکه داخلی، اتصال اینترنت و رمز مدیر.')]),button('شروع راه‌اندازی',()=>{wizardStep=0;go('setup');},'np-primary')]):null,
+ setupState.ok&&!setupState.password_set?hint('رمز مدیر روتر تنظیم نشده است؛ هر کسی در شبکه می‌تواند وارد پنل شود. از «راه‌اندازی و پشتیبان» رمز بگذار.','warn'):null,
+ vpnOverview(),quickConnections(),
+ sys.lan_pending?hint('IP شبکه تازه تغییر کرده است؛ از صفحه نسخه قبلی NetPilot آن را تأیید کنید.','warn'):null,
+ node('div','np-grid-four',[
+ metric('اینترنت WAN',w.up?'متصل':'قطع',w.ip||'آدرس دریافت نشده',w.up?'success':'danger','↗'),
+ metric('دانلود لحظه‌ای',samples.length>1?rate(last.down):'در حال اندازه‌گیری','از کارت شبکه '+(stats.device||'WAN'),'info','↓'),
+ metric('آپلود لحظه‌ای',samples.length>1?rate(last.up):'در حال اندازه‌گیری','مبنای اندازه‌گیری: WAN','violet','↑'),
+ metric('دستگاه‌های DHCP',String((stats.leases||[]).length),'Leaseهای قابل شناسایی','neutral','▣')
+ ]),
+ node('div','np-grid-main',[
+  card('نمودار زنده ترافیک','اندازه‌گیری از رابط WAN؛ تا ۴ دقیقه اخیر از زمان بازشدن پنل',[
+    node('div','np-charthead',[node('div','np-inline',[node('span','np-legend download','دانلود'),node('span','np-legend upload','آپلود')]),node('small','','نرخ واقعی • Mbps')]),
+    buildPlot(),
+    node('div','np-chartfoot',['زمان گذشته',samples.length<2?'در انتظار نمونه دوم شبکه…':'به‌روزرسانی هر ۵ ثانیه','اکنون'])
+  ],'np-chart-card'),
+  card('وضعیت هوشمند','تفسیر دقیق وضعیت؛ بدون اعلام امنیت اثبات‌نشده',[
+    node('div','np-health-row',[node('span','np-health-ico',sys.mode==='off'?'○':'◉'),node('div','',[node('strong','','تونل VPN'),node('small','',sys.mode==='off'?'خاموش':(/ ok$/.test(diagnostics.vpn_probe||'')&&Date.now()/1000-Number((diagnostics.vpn_probe||'').split(' ')[0])<45)?'آزمون HTTPS از داخل تونل موفق بود':(modeNames[sys.mode]||sys.mode)+'؛ آزمون تونل هنوز موفق نشده')])]),
+    node('div','np-health-row',[node('span','np-health-ico','⬡'),node('div','',[node('strong','','محافظت DNS'),node('small','',dnsGuardText())])]),
+    node('div','np-health-row',[node('span','np-health-ico','⇆'),node('div','',[node('strong','','تفکیک ایران و خارج'),node('small','','LAN: ایران مستقیم، خارج VPN؛ '+(controlState.routing?.iran_count||0)+' رنج. خروجی فایروال: همه مقصدها VPN')])]),
+    node('div','np-inline',[button('مدیریت مسیریابی',()=>go('routing'),'np-light'),button('✚ بررسی سلامت',()=>{healthResult=null;go('health');},'np-light')])
+  ])
+ ]),
+ node('div','np-grid-two',[
+  card('اتصال مستقیم WAN','IP عمومی واقعی از مسیر WAN و کشور تشخیص‌داده‌شده',[
+    node('div','np-iprow',[node('span','np-flag',publicCheck?.direct?.country?flagForCountry(publicCheck.direct.country):'🌐'),node('div','',[node('strong','',publicCheck?.direct?.checked?publicCheck.direct.ip:'هنوز اندازه‌گیری نشده'),node('small','',publicCheck?.direct?.country?'کشور: '+publicCheck.direct.country:'IP WAN محلی: '+(w.ip||'—'))])]),
+    hint('آدرس WAN ممکن است خصوصی باشد. برای نمایش IP عمومی و پرچم کشور، روی «بررسی IP عمومی» کلیک کن؛ درخواست به سرویس خارجی ارسال می‌شود.')
+  ]),
+  card('🌐 مسیر VPN','IP عمومی خروجی تونل و کشور مربوط',[
+    node('div','np-iprow',[node('span','np-flag',publicCheck?.vpn?.country?flagForCountry(publicCheck.vpn.country):'🌐'),node('div','',[node('strong','',publicCheck?.vpn?.checked?publicCheck.vpn.ip:'هنوز اندازه‌گیری نشده'),node('small','',publicCheck?.vpn?.country?'کشور: '+publicCheck.vpn.country:'نوع مسیر: '+(sys.mode||'off'))])]),
+    hint('شناسایی IP و پرچم کشور تنها بعد از تست واقعی از مسیر VPN فعال خواهد شد.')
+  ])
+ ]),
+ diagnosticCard(),
+ node('div','np-quick',[button('＋ واردکردن VPN',()=>{current='vpn';draw();},'np-primary'),button('▣ دستگاه‌های شبکه',()=>{current='devices';draw();},'np-light'),button('⌘ رزرو IP ثابت',()=>{current='dhcp';draw();},'np-light'),button('⇆ قانون مسیر جدید',()=>{current='routing';draw();},'np-light')])
+]);}
+function askReboot(){if(!confirm('روتر راه‌اندازی مجدد شود؟ اینترنت و پنل برای مدتی قطع خواهند شد.'))return;execute(plus.reboot,[],()=>info('پنل پس از بالا آمدن دستگاه دوباره قابل دسترس خواهد بود.'));}
+function editLimit(d){
+ const old=(controlState.limits||[]).find(x=>x.ip===d.ip)||{};
+ const rate=prompt('حداکثر سرعت هر جهت (Mbps)، صفر یعنی بدون محدودیت',String(old.rate||0));if(rate===null)return;
+ const quota=prompt('سهمیه مجموع ارسال و دریافت (MiB)، صفر یعنی بدون سهمیه',String(old.quota||0));if(quota===null)return;
+ if(!/^\d+$/.test(rate)||!/^\d+$/.test(quota)){info('مقادیر باید عدد صحیح باشند.',true);return;}
+ execute(async()=>{
+  if(!(stats.reservations||[]).some(x=>x.ip===d.ip&&x.mac.toLowerCase()===d.mac.toLowerCase())){
+   const r=await plus.reserve(d.mac,d.ip,('Device_'+(d.name||'Device').replace(/[^A-Za-z0-9_-]/g,'_')).slice(0,30));if(!r.ok)return r;
+  }
+  return manager.limits(d.ip,d.mac,Number(rate),Number(quota));
+ });
+}
+function devices(){
+ const map=new Map();
+ for(const d of [...(stats.neighbors||[]),...(stats.reservations||[]),...(stats.leases||[])])map.set(d.ip,{...map.get(d.ip),...d});
+ const list=[...map.values()],reserved=stats.reservations||[],usage=controlState.accounting?.devices||{};
+ const total=Object.values(usage).reduce((n,x)=>n+(x.upload||0)+(x.download||0),0);
+ return node('div','np-page',[heading('دستگاه‌های شبکه','کلاینت‌های DHCP و IP ثابت؛ شمارنده واقعی ترافیک عبوری'),
+ node('div','np-grid-three',[metric('دستگاه‌های شناسایی‌شده',list.length,'DHCP، رزرو و جدول همسایه‌ها','info','▣'),metric('رزرو IP ثابت',reserved.length,'ثبت‌شده در DHCP','success','⌘'),metric('مصرف ثبت‌شده',fmtBytes(total),'از زمان بوت یا ویرایش محدودیت','neutral','◷')]),
+ card('فهرست دستگاه‌ها','محدودیت سرعت با حذف بسته اضافه اعمال می‌شود. سهمیه بعد از reboot یا ویرایش همان دستگاه صفر می‌شود.',[
+ list.length?node('div','np-tablewrap',node('table','np-table',[
+ node('thead','',node('tr','',['دستگاه','IP','MAC','ارسال','دریافت','عملیات'].map(x=>node('th','',x)))),
+ node('tbody','',list.map(d=>node('tr','',[node('td','',d.name||'IP ثابت'),node('td','np-mono',d.ip),node('td','np-mono',d.mac),node('td','',fmtBytes(usage[d.ip]?.upload||0)),node('td','',fmtBytes(usage[d.ip]?.download||0)),node('td','',node('div','np-inline',[select('مسیر اینترنت','device-route-'+d.ip,[['auto','سیاست عمومی'],['vpn','فقط VPN'],['direct','مستقیم از WAN']],(controlState.device_routes||[]).find(x=>x.ip===d.ip)?.route||'auto'),button('اعمال مسیر',()=>execute(manager.device_route,[d.ip,value('device-route-'+d.ip),d.mac||'']),'np-small np-primary'),button('رزرو IP',()=>{selectedDevice=d;current='dhcp';draw();},'np-small np-light'),button('سرعت و سهمیه',()=>editLimit(d),'np-small np-primary')]))])))
+ ])):hint('هنوز دستگاهی شناسایی نشده؛ کلاینت یا WAN فایروال را به LAN یا پورت خروجی متصل کنید.'),
+ hint('مسیر مستقیم حتی هنگام قطع VPN از WAN استفاده می‌کند. فقط VPN هنگام قطع تونل مسدود می‌شود؛ سیاست عمومی تابع تفکیک و Bypass است. IP دستگاه را رزرو کنید.'),hint('برای محدودیت، IP دستگاه رزرو می‌شود. شمارنده مربوط به IPv4 عبوری است؛ IPv6 دستگاه دارای محدودیت مسدود می‌شود تا محدودیت دور زده نشود.')
+ ])]);}
+function dhcp(){
+ let d=stats.dhcp||{},res=stats.reservations||[],selected=selectedDevice;
+ return node('div','np-page',[heading('DHCP و IP ثابت','مدیریت IPهای شبکه داخلی بدون دست‌زدن به پورت WAN'),
+ node('div','np-grid-two',[
+ card('تنظیمات DHCP Server','LAN فعلی: '+(stats.lan_ip||'—')+' /24',[
+  node('div','np-form-grid',[field('شروع بازه (عدد آخر IP)','dh-start','100','number',String(d.start||100)),field('تعداد IP قابل تخصیص','dh-limit','150','number',String(d.limit||150)),field('مدت اجاره DHCP','dh-lease','12h','text',d.leasetime||'12h')]),
+  hint('تغییر بازه روی IP مدیریت روتر اثری ندارد. فقط شبکه‌های /24 پشتیبانی می‌شوند.'),
+  button('ذخیره DHCP',()=>execute(plus.dhcp_save,[Number(value('dh-start')),Number(value('dh-limit')),value('dh-lease')]),'np-primary')
+ ]),
+ card('رزرو IP ثابت','دستگاه پس از تمدید DHCP آدرس رزروشده را دریافت می‌کند',[
+  field('نام دستگاه (حروف انگلیسی)','rs-name','Laptop','text',selected?.name?.replace(/[^A-Za-z0-9_-]/g,'_')||''),
+  field('MAC Address','rs-mac','AA:BB:CC:DD:EE:FF','text',selected?.mac||''),
+  field('IP ثابت دستگاه','rs-ip','192.168.41.120','text',selected?.ip||''),
+  button('ثبت رزرو IP',()=>execute(plus.reserve,[value('rs-mac'),value('rs-ip'),value('rs-name')],()=>{selectedDevice=null;}),'np-primary')
+ ])]),
+ card('رزروهای فعلی','این فهرست از تنظیمات واقعی DHCP خوانده می‌شود',[
+  res.length?node('div','np-tablewrap',node('table','np-table',[
+   node('thead','',node('tr','',['نام','IP ثابت','MAC',''].map(x=>node('th','',x)))),
+   node('tbody','',res.map(r=>node('tr','',[node('td','',r.name),node('td','np-mono',r.ip),node('td','np-mono',r.mac),node('td','',button('حذف',()=>{if(confirm('رزرو IP حذف شود؟'))execute(plus.unreserve,[r.mac]);},'np-small np-outline-danger'))])))
+  ])):hint('هنوز رزرو IP ثابتی ثبت نشده است.')
+ ])]);}
+function parseWireguard(s) {
+ let section='',f={};
+ for(let ln of s.replace(/\r/g,'').split('\n')){
+   let line=ln.split('#')[0].trim();if(!line||line.startsWith(';'))continue;
+   if(line.startsWith('[')&&line.endsWith(']')){section=line.slice(1,-1).toLowerCase();continue;}
+   let ix=line.indexOf('=');if(ix<0)continue;
+   let k=line.slice(0,ix).trim().toLowerCase(),v=line.slice(ix+1).trim();f[section+'.'+k]=v;
+ }
+ if(['interface.jc','interface.jmin','interface.h1','interface.h2','interface.h3','interface.h4','peer.s1','peer.s2'].some(k=>f[k]))throw Error('این فایل AmneziaWG است؛ آن را از کارت AmneziaWG وارد کن.');
+
+ const ep=f['peer.endpoint']||'',pos=ep.lastIndexOf(':');
+ if(pos<1)throw Error('Endpoint:Port در فایل پیدا نشد.');
+ if(!f['interface.privatekey']||!f['interface.address']||!f['peer.publickey'])throw Error('PrivateKey، Address یا PublicKey در فایل نیست.');
+ if(ep.startsWith('['))throw Error('Endpoint با IPv6 فعلاً در فرم فعلی پشتیبانی نمی‌شود.');
+ return {preshared_key:f['peer.presharedkey']||'',private_key:f['interface.privatekey'],public_key:f['peer.publickey'],address:f['interface.address'].split(',')[0].trim(),endpoint:ep.slice(0,pos),port:ep.slice(pos+1),dns:f['interface.dns']||''};
+}
+function importBasicProxyLink(link){
+ const text=String(link||'').trim();let result={};
+ if(text.startsWith('vless://')||text.startsWith('trojan://')){
+  const url=new URL(text);const qs=url.searchParams;
+  if(qs.get('type')&&!['tcp','ws','grpc','httpupgrade',''].includes(qs.get('type')))throw Error('Transport پشتیبانی نمی‌شود.');
+
+  result={kind:url.protocol==='vless:'?'vless':'trojan',server:url.hostname,port:url.port,secret:decodeURIComponent(url.username),sni:qs.get('sni')||url.hostname,transport:qs.get('type')||'tcp',security:qs.get('security')||'none',path:qs.get('path')||'/',host:qs.get('host')||'',service_name:qs.get('serviceName')||'',reality_key:qs.get('pbk')||'',short_id:qs.get('sid')||'',flow:qs.get('flow')||''};
+ }else if(text.startsWith('vmess://')){
+  let raw=text.slice(8).split('#')[0];
+  let json=JSON.parse(atob(raw.replace(/-/g,'+').replace(/_/g,'/')));
+  if(json.net&&!['tcp','ws','grpc','httpupgrade'].includes(json.net))throw Error('Transport پشتیبانی نمی‌شود.');
+  result={kind:'vmess',server:json.add,port:String(json.port||''),secret:json.id,sni:json.sni||json.host||json.add,transport:json.net||'tcp',security:json.tls==='tls'?'tls':'none',path:json.path||'/',host:json.host||'',service_name:json.path||''};
+ }else if(text.startsWith('ss://')){
+  let raw=text.slice(5).split('#')[0];
+  let main=raw.split('?')[0];
+  let at=main.lastIndexOf('@');
+  if(at<0)throw Error('این قالب Shadowsocks برای فرم فعلی پشتیبانی نمی‌شود.');
+  let credential=main.slice(0,at);let destination=main.slice(at+1);
+  let decoded=credential.includes(':')?decodeURIComponent(credential):atob(credential.replace(/-/g,'+').replace(/_/g,'/'));
+  let sep=decoded.indexOf(':');if(sep<1)throw Error('روش رمزنگاری در لینک یافت نشد');
+  let u=new URL('http://'+destination);
+  result={kind:'shadowsocks',server:u.hostname,port:u.port,secret:decoded.slice(sep+1),method:decoded.slice(0,sep),sni:'',security:'none',transport:'tcp'};
+ }else throw Error('فعلاً فقط لینک‌های ساده vless://، vmess://، trojan:// و ss:// پذیرفته می‌شوند.');
+ if(!/^[A-Za-z0-9.:-]{1,253}$/.test(result.server||''))throw Error('Hostname معتبر نیست');
+ if(!/^\d{1,5}$/.test(result.port||'')||Number(result.port)<1||Number(result.port)>65535)throw Error('پورت نامعتبر');
+ for(let [k,id] of Object.entries({kind:'px-kind',server:'px-server',port:'px-port',secret:'px-secret',sni:'px-sni',method:'px-method',transport:'px-transport',security:'px-security',path:'px-path',host:'px-host',service_name:'px-service_name',reality_key:'px-reality_key',short_id:'px-short_id',flow:'px-flow'})){
+  let el=$(id);if(el&&result[k]!=null)setField(id,result[k]);
+ }
+ return result.kind;
+}
+function protocol(name,key,desc,action){
+ const list=protocolProfiles(key),selected=selectedProfile(key),active=list.some(p=>p.id===controlState.tunnel?.profile_id),healthy=active&&controlState.tunnel?.health_ok;
+ const pack=diagnostics.packages||{},engine=key==='shadowsocks'?'singbox':key;
+ const choice=select('پروفایل','quick-'+key,list.length?list.map(p=>[p.id,p.name]):[['','پروفایلی ذخیره نشده']],selected?.id||'');
+ choice.querySelector('select').addEventListener('change',e=>{selectedProfiles[key]=e.target.value;});
+ return node('article','np-protocol-card '+(active?'active':''),[
+ node('div','np-protocol-head',[node('span','np-protocol-icon',name.slice(0,1)),node('div','',[node('h3','',name),node('small','',desc)]),node('span','np-protocol-tag '+(healthy?'good':'pending'),healthy?'متصل':active?'در انتظار اتصال':list.length?'آماده انتخاب':'بدون پروفایل')]),
+ choice,node('div','np-protocol-actions',[
+ button(active?'قطع VPN':'اتصال سریع',()=>{const id=value('quick-'+key)||selected?.id;if(active)return connectProfile('');if(id)return connectProfile(id);info('ابتدا یک پروفایل ذخیره کنید.');},active?'np-outline-danger':'np-primary'),
+ button(action||'مدیریت پروفایل‌ها',()=>{openProfiles(key);},'np-light'),!pack[engine]?button('نصب موتور',()=>execute(manager.install,[engine]),'np-light'):null])]);
+}
+function quickConnections(){return card('اتصال سریع VPN','انتخاب پروفایل، اتصال و قطع مستقیم از داشبورد',[
+ node('div','np-protocol-grid',[protocol('WireGuard','wireguard','کانفیگ فایل یا دستی','مدیریت'),protocol('OpenVPN','openvpn','فایل ovpn و اطلاعات ورود','مدیریت'),protocol('VLESS / VMess / Trojan','singbox','TLS / Reality / WS / gRPC','مدیریت'),protocol('Shadowsocks / Outline','shadowsocks','لینک ss://','مدیریت'),protocol('OpenConnect','openconnect','AnyConnect','مدیریت'),protocol('AmneziaWG','awg','کانفیگ AWG','مدیریت')])]);}
+function subscriptionPanel(){
+ const sub=controlState.subscriptions||{},groups=sub.groups||[],job=sub.test||{},results=sub.results||{};
+ const all=controlState.profiles||[];
+ const renderGroup=g=>{
+  const list=all.filter(p=>(p.subscription||'manual')===g.id),expanded=subscriptionExpanded[g.id]!==false;
+  const currentJob=job.group===g.id;
+  return node('article','np-sub-group',[
+   node('div','np-sub-head',[button((expanded?'▾ ':'▸ ')+g.name,()=>{subscriptionExpanded[g.id]=!expanded;draw();},'np-light'),node('span','np-pill',list.length+' کانفیگ'),
+    g.id!=='manual'?button('به‌روزرسانی',()=>execute(manager.subscription_refresh,[g.id]),'np-small np-light'):null,
+    button('سنجش کانفیگ‌ها',()=>execute(manager.subscription_test,[g.id,false,Number(value('sub-timeout')||5)]),'np-small np-light'),
+    button('انتخاب بهترین و اتصال',()=>execute(manager.subscription_test,[g.id,true,Number(value('sub-timeout')||5)]),'np-small np-primary'),
+    g.id!=='manual'?button('حذف اشتراک',()=>{if(confirm('اشتراک و کانفیگ‌های غیرفعال آن حذف شوند؟'))execute(manager.subscription_delete,[g.id]);},'np-small np-outline-danger'):null]),
+   g.error?hint(g.error,'warn'):null,
+   g.status==='loading'||g.status==='queued'?hint('در حال دریافت و اعتبارسنجی کانفیگ‌ها…'):null,
+   currentJob?hint(job.status==='running'?'در حال سنجش: '+(job.completed||0)+' از '+(job.total||0):job.status==='done'?(job.best?'آزمون تمام شد؛ بهترین: '+(all.find(p=>p.id===job.best)?.name||job.best):'هیچ اتصال موفقی پیدا نشد؛ اتصال سالم قبلی حفظ شد.'):'آزمون پایان موفق نداشت؛ تنظیمات اتصال را بررسی کنید.',job.status==='error'?'warn':''):null,
+   expanded?node('div','np-sub-entries',list.length?list.map(p=>{
+    const r=results[p.id],active=controlState.tunnel?.profile_id===p.id;
+    return node('div','np-sub-entry',[node('div','',[node('strong','',p.name),node('small','np-mono',p.protocol+' · '+(p.endpoint||'سرور ذخیره‌شده'))]),node('span','np-pill '+(r?.passed?'good':''),r?(r.passed?r.ms+' ms':'ناموفق'):'تست نشده'),active?node('span','np-pill good','انتخاب‌شده'):null,button('اتصال',()=>connectProfile(p.id),'np-small np-primary'),button('مدیریت',()=>{setField('profile-filter',p.name);openProfiles(p.protocol==='shadowsocks'?'shadowsocks':'singbox');},'np-small np-light')]);
+   }):hint('هنوز کانفیگی دریافت نشده است.')):null
+  ]);
+ };
+ return node('div','np-subscriptions',[
+ card('اشتراک Xray و انتخاب بهترین اتصال','لینک اشتراک در فایل خصوصی ذخیره می‌شود؛ کلیدها و URL کامل در فهرست نمایش داده نمی‌شوند',[
+ node('div','np-form-grid',[field('نام اشتراک','sub-name','اشتراک من'),field('لینک HTTPS اشتراک','sub-url','https://…','password'),field('مهلت هر اتصال در سنجش؛ ثانیه','sub-timeout','5','number','5')]),
+ button('افزودن و دریافت کانفیگ‌ها',()=>execute(manager.subscription_add,[value('sub-name'),value('sub-url')],()=>{setField('sub-url','');}),'np-primary'),
+ button('تازه‌سازی نتیجه سنجش و اشتراک‌ها',()=>refresh(true),'np-light'),hint('سنجش، HTTPS واقعی را از هر کانفیگ و با موتور مستقل بررسی می‌کند؛ اتصال جاری تا پایان سنجش تغییر نمی‌کند. زمان نمایش‌داده‌شده مدت برقراری اتصال و دریافت HTTPS است. «انتخاب بهترین و اتصال» پس از آزمون به سریع‌ترین کانفیگ موفق متصل و Failover دستی قبلی را متوقف می‌کند.')]),
+ ...groups.map(renderGroup),
+ all.some(p=>!p.subscription&&p.engine==='xray')?renderGroup({id:'manual',name:'لینک‌های تکی Xray'}):null
+ ]);
+}
+function saveFailover(enabled){execute(manager.profile_failover,[enabled,value('fo-primary'),value('fo-backup'),Number(value('fo-failures')),Number(value('fo-interval')),Number(value('fo-timeout')),Number(value('fo-recovery')),value('fo-return'),value('fo-method'),value('fo-target')]);}
+function vpn(){
+ const modes=Object.entries(modeNames).filter(([k])=>!['off','blocked'].includes(k));
+ const profiles=storedProfiles||[],fail=controlState.failover||{},out=controlState.output||{};
+ const connect=mode=>mode==='off'?connectProfile(''):info('پروفایل ذخیره‌شده را از فهرست انتخاب و متصل کنید.');
+ let work=[];
+ if(currentProtocol==='wireguard')work=[
+ el('input',{type:'file',accept:'.conf,.txt',change:async e=>{try{const f=e.target.files?.[0];if(!f)return;if(f.size>65536)throw Error('فایل حداکثر ۶۴KB');const wg=parseWireguard(await f.text());importedFileName(f);for(const key of ['private_key','public_key','address','endpoint','port','preshared_key'])if($('wg-'+key))setField('wg-'+key,wg[key]||'');}catch(err){info(err.message,true);}}}),
+ node('div','np-form-grid',[field('Private Key','wg-private_key','','password'),field('Server Public Key','wg-public_key'),field('Address','wg-address','10.0.0.2/32'),field('Server Host','wg-endpoint','vpn.example.com'),field('Port','wg-port','51820'),field('Preshared Key (اختیاری)','wg-preshared_key','','password')]),
+ node('div','np-inline',[button('ذخیره WireGuard',()=>saveProfile('wireguard',Object.fromEntries(['private_key','public_key','address','endpoint','port','preshared_key'].map(k=>[k,value('wg-'+k)]))),'np-primary')])
+ ];
+ else if(currentProtocol==='openvpn')work=[
+ hint('فایل را انتخاب کنید؛ نام پروفایل از نام فایل پیشنهاد می‌شود. Import و ذخیره در یک مرحله انجام می‌شوند.'),
+ el('input',{id:'ovpn-file',type:'file',accept:'.ovpn,.conf',change:async e=>{
+ try{const f=e.target.files?.[0];if(!f)return;if(f.size>262144)throw Error('حداکثر حجم فایل ۲۵۶KB است.');ovpnFile={name:f.name,text:await f.text(),size:f.size};importedFileName(f);if($('ovpn-file-info'))$('ovpn-file-info').textContent=f.name+' · '+fmtBytes(f.size);info('فایل آماده است؛ روی ذخیره پروفایل بزنید.');}catch(err){ovpnFile=null;info(err.message,true);}
+ }}),
+ el('div',{id:'ovpn-file-info',class:'np-file-ready'},ovpnFile?ovpnFile.name+' · '+fmtBytes(ovpnFile.size):'هنوز فایلی انتخاب نشده'),
+ node('div','np-form-grid',[field('نام کاربری؛ اگر سرویس نیاز دارد','ovpn-user'),field('رمز حساب؛ اگر سرویس نیاز دارد','ovpn-pass','','password'),field('رمز کلید خصوصی؛ فقط کلید رمزگذاری‌شده','ovpn-keypass','','password')]),
+ el('details',{'class':'np-import-companions'},[el('summary',{},'فایل‌های همراه CA / Certificate / Key؛ فقط اگر داخل ovpn نیستند'),hint('اگر کانفیگ به ca.crt، client.crt یا client.key ارجاع می‌دهد، آن فایل‌ها را هم انتخاب کنید. هیچ فایل دلخواهی از خود روتر خوانده نمی‌شود.'),
+ el('input',{type:'file',multiple:true,accept:'.crt,.pem,.key,.txt,.auth',change:async e=>{try{let files={};for(const f of [...(e.target.files||[])]){if(f.size>262144)throw Error('هر فایل همراه حداکثر ۲۵۶KB');files[f.name]=await f.text();}ovpnFiles=files;info(Object.keys(files).length+' فایل همراه آماده شد.');}catch(err){info(err.message,true);}}})]),
+ button('ذخیره پروفایل OpenVPN',()=>{if(!ovpnFile)return info('ابتدا فایل OpenVPN را انتخاب کنید.',true);saveProfile('openvpn',{content:ovpnFile.text,files:ovpnFiles,username:value('ovpn-user'),password:value('ovpn-pass'),key_password:value('ovpn-keypass')});},'np-primary'),
+ hint('کانفیگ‌های BOM/CRLF و remote بدون پورت پذیرفته می‌شوند. مسیر و DNS سیستم با Import تغییر نمی‌کنند. خطا با علت مشخص نمایش داده می‌شود؛ کانفیگ TAP و اسکریپت‌های اجرایی پذیرفته نمی‌شوند.')
+ ];
+ else if(['singbox','shadowsocks'].includes(currentProtocol))work=[
+ subscriptionPanel(),field('لینک VLESS / VMess / Trojan / Shadowsocks','px-link','vless://...'),button('ذخیره مستقیم لینک با Xray',()=>execute(manager.link_import,[value('profile-name'),value('px-link')]),'np-primary'),button('خواندن لینک',()=>{try{importBasicProxyLink(value('px-link'));info('لینک وارد فرم شد.');}catch(e){info(e.message,true);}},'np-light'),
+ node('div','np-form-grid',[
+ select('پروتکل','px-kind',[['vless','VLESS'],['vmess','VMess'],['trojan','Trojan'],['shadowsocks','Shadowsocks / Outline']],currentProtocol==='shadowsocks'?'shadowsocks':'vless'),
+ field('سرور','px-server'),field('پورت','px-port','443'),field('UUID / رمز','px-secret','','password'),field('SNI','px-sni'),
+ select('TLS','px-security',[['tls','TLS'],['reality','Reality'],['none','بدون TLS']],'tls'),
+ select('Transport','px-transport',[['tcp','TCP'],['ws','WebSocket'],['grpc','gRPC'],['httpupgrade','HTTP Upgrade']],'tcp'),field('Path','px-path','/'),field('Host','px-host'),field('gRPC service','px-service_name'),field('Reality Public Key','px-reality_key'),field('Reality Short ID','px-short_id'),field('Flow','px-flow','xtls-rprx-vision'),
+ select('رمزنگاری SS','px-method',[['chacha20-ietf-poly1305','ChaCha20'],['aes-128-gcm','AES128'],['aes-256-gcm','AES256'],['2022-blake3-aes-128-gcm','2022 AES128'],['2022-blake3-aes-256-gcm','2022 AES256']],'chacha20-ietf-poly1305')]),
+ node('div','np-inline',[button('ذخیره و اعتبارسنجی کانفیگ',()=>saveProfile('proxy',{...Object.fromEntries(['kind','server','port','secret','sni','method','flow','reality_key','short_id','transport','path','host','service_name'].map(k=>[k,value('px-'+k)])),tls:value('px-security')!=='none'}),'np-primary')])
+ ];
+ else if(currentProtocol==='awg')work=[
+ el('input',{type:'file',accept:'.conf',change:async e=>{let f=e.target.files?.[0];if(f&&f.size<=65536){pendingFile={text:await f.text()};importedFileName(f);}}}),
+ button('ذخیره کانفیگ AWG',()=>pendingFile?saveProfile('awg',{content:pendingFile.text}):info('فایل انتخاب کنید.',true),'np-primary'),
+ hint('موتور userspace همراه NetPilot به kmod اختصاصی AWG نیاز ندارد. کانفیگ با Table=off ذخیره می‌شود؛ Hookهای اجرایی پذیرفته نمی‌شوند.')
+ ];
+ else work=[
+ field('سرور','native-server','vpn.example.com:443'),field('نام کاربری','native-user'),field('رمز','native-pass','','password'),
+ currentProtocol==='openconnect'?field('Pin گواهی اختیاری','native-cert','sha256:...'):null,
+ button('ذخیره پروفایل',()=>saveProfile(currentProtocol,{server:value('native-server'),username:value('native-user'),password:value('native-pass'),certificate:value('native-cert')}),'np-primary'),
+ currentProtocol==='l2tp'?hint('این اتصال L2TP ساده است؛ برای سرور L2TP/IPsec باید لایه IPsec نیز جداگانه پیکربندی شود.'):null,
+ currentProtocol==='pptp'?hint('PPTP پروتکل قدیمی با رمزنگاری ضعیف است.'):null
+ ];
+ return node('div','np-page',[
+ heading('مرکز VPN','وضعیت موتور، اتصال و سیاست خروجی',node('div','np-inline',[button('تازه‌سازی وضعیت',()=>{lastDiag=0;refresh(true);},'np-light'),button('قطع VPN',()=>connect('off'),'np-outline-danger')])),
+ vpnOverview(),
+ node('div','np-vpn-tabs',[
+ ['wireguard','WireGuard'],['openvpn','OpenVPN'],['singbox','VLESS / VMess / Trojan'],['shadowsocks','Shadowsocks / Outline'],['awg','AmneziaWG'],['openconnect','OpenConnect'],['l2tp','L2TP'],['pptp','PPTP']
+ ].map(([key,name])=>button(name,()=>{currentProtocol=key;draw();},'np-vpn-tab '+(currentProtocol===key?'selected':'')))),
+ card(modeNames[currentProtocol]||currentProtocol,'انتخاب پروفایل و کنترل اتصال',[
+ node('div','np-vpn-power',[button(controlState.tunnel?.profile_id===selectedProfile(currentProtocol)?.id&&controlState.tunnel?.profile_id?'⏻ قطع':'⏻ اتصال',()=>{const p=selectedProfile(currentProtocol);if(!p)return info('ابتدا پروفایل اضافه کنید.');connectProfile(p.id===controlState.tunnel?.profile_id?'':p.id);},'np-power-button'),node('strong','',selectedProfile(currentProtocol)?.name||'هنوز کانفیگی انتخاب نشده'),node('small','',controlState.tunnel?.profile_id===selectedProfile(currentProtocol)?.id&&controlState.tunnel?.health_ok?'آزمون تونل موفق است':'برای اتصال، یک پروفایل ذخیره‌شده را انتخاب کنید.')]),
+ button('＋ افزودن کانفیگ',()=>{$('np-vpn-workspace')?.scrollIntoView({behavior:'smooth'});$('profile-name')?.focus();},'np-light')]),
+ savedProfileCard(),
+ el('div',{id:'np-vpn-workspace'},card('افزودن پروفایل '+(modeNames[currentProtocol]||currentProtocol),'ابتدا با نام دلخواه ذخیره کنید، سپس از فهرست بالا متصل شوید',[field('نام این کانفیگ یا سرور','profile-name','مثلاً WireGuard A'),...work])),
+ diagnosticCard(),
+ card('خروجی اختصاصی برای WAN فایروال','یک پورت آزاد؛ همه مقصدها از VPN فعال عبور می‌کنند',[
+ select('پورت یا کارت شبکه آزاد','out-device',(controlState.devices||[]).map(x=>[x,x]),(Array.isArray(out.device)?out.device[0]:out.device)||(controlState.free_devices||[])[0]),field('IP این پورت روی NetPilot','out-ip','192.168.42.1','text',out.ip||'192.168.42.1'),
+ hint('WAN فایروال را به همین شبکه وصل و روی DHCP بگذار؛ یا مثلاً 192.168.42.2/24 با gateway برابر 192.168.42.1 بده. شبکه داخلی فایروال باید متفاوت باشد. در VMware کارت سوم و VMnet جدا لازم است.'),
+ button('فعال‌سازی پورت خروجی',()=>execute(manager.output,[value('out-device'),value('out-ip')]),'np-primary')]),
+ card('Failover بر اساس پروفایل','پروفایل‌ها، شرط جابه‌جایی و شرط بازگشت ذخیره می‌شوند',[
+ select('پروفایل اصلی','fo-primary',(controlState.profiles||[]).map(p=>[p.id,p.name+' · '+(modeNames[p.mode]||p.mode)]),fail.profile_order?.[0]),
+ select('پروفایل پشتیبان','fo-backup',(controlState.profiles||[]).map(p=>[p.id,p.name+' · '+(modeNames[p.mode]||p.mode)]),fail.profile_order?.[1]||(controlState.profiles||[])[1]?.id),
+ node('div','np-form-grid',[
+ field('تعداد شکست متوالی تا تغییر (۱ تا ۲۰)','fo-failures','3','number',String(fail.policy?.failures||3)),
+ field('وقفه بین بررسی‌ها؛ ثانیه (۵ تا ۳۰۰)','fo-interval','10','number',String(fail.policy?.interval||10)),
+ field('مهلت هر آزمون؛ ثانیه (۲ تا ۱۵)','fo-timeout','4','number',String(fail.policy?.timeout||4)),
+ select('روش بررسی سلامت','fo-method',[['https','HTTPS واقعی از داخل تونل'],['ping','Ping از داخل تونل']],fail.policy?.probe_method||'https'),
+ field('مقصد Ping؛ IPv4','fo-target','1.1.1.1','text',fail.policy?.probe_target||'1.1.1.1'),
+ select('بازگشت به اصلی','fo-return',[['auto','خودکار پس از سلامت پیوسته'],['manual','فقط دستی؛ حفظ پشتیبان سالم']],fail.policy?.return_mode||'auto'),
+ field('مدت سلامت اصلی برای بازگشت؛ ثانیه','fo-recovery','300','number',String(fail.policy?.recovery||300))]),
+ metric('وضعیت Failover',fail.enabled?'فعال':'خاموش','شکست‌های پی‌درپی: '+(fail.failures||0)+'؛ آخرین جابه‌جایی: '+(fail.last_switch||'ثبت نشده'),'info','⇆'),
+ node('div','np-inline',[button('ذخیره و فعال‌سازی Failover',()=>saveFailover(true),'np-primary'),button('توقف پایش و حفظ تنظیمات',()=>saveFailover(false),'np-light')]),
+ hint('HTTPS با 1.1.1.1 / 1.0.0.1 اینترنت واقعی را بررسی می‌کند؛ Ping فقط پاسخ ICMP مقصد را می‌سنجد. بازگشت خودکار برای WireGuard و رابط‌های مستقل ممکن است. دو پروفایل هم‌نوع Xray/Proxy، OpenVPN یا AWG موتور مشترک دارند و بازگشت آن‌ها دستی است. انتخاب دستی اتصال، پایش خودکار را متوقف می‌کند.')]),
+ controlState.install_log?card('گزارش نصب موتور','نتیجه نصب واقعی بسته‌ها',[node('pre','np-code',controlState.install_log)]):null
+ ]);
+}
+function routing(){
+ const r=routeState.rules||[];
+ return node('div','np-page',[heading('مسیریابی هوشمند','قوانین دستی مقصد IPv4/CIDR در کنار تفکیک ایران و خارج'),
+ hint('فهرست ایران: '+(controlState.routing?.iran_count||0)+' رنج؛ آخرین دریافت: '+(controlState.routing?.iran_updated||'دریافت نشده')+'. قوانین مقصد IPv4/CIDR برای VPN فعال اعمال می‌شوند؛ پورت اختصاصی فایروال همیشه تمام مقصدها را از VPN می‌فرستد.','warn'),
+ node('div','np-grid-two',[
+ card('افزودن قانون IP','قانون دستی با مقصد واردشده تطبیق داده می‌شود',[
+  field('IP مقصد یا CIDR','route-target','مثلاً 8.8.8.8 یا 8.8.4.0/24'),
+  select('مسیر موردنظر','route-way',[['vpn','خروج از VPN فعال'],['direct','خروج مستقیم از WAN']],'vpn'),
+  button('ثبت و اعمال قانون',()=>execute(plus.route_save,[value('route-target'),value('route-way')]),'np-primary'),
+  hint('این قانون برای مقصد IP است، نه IP دستگاه. اعمال ممکن است لحظه‌ای رابط تونل را بازنشانی کند.')
+ ]),
+ card('سیاست فعال','قوانین دستی قبل از فهرست ایران اعمال می‌شوند',[
+  node('div','np-route-flow',[node('span','','مبدأ: شبکه LAN'),node('span','','→'),node('span','','قانون دستی'),node('span','','→'),node('span','','WAN / WG')]),
+  metric('حالت فعلی',modeNames[sys.mode]||'نامشخص','برای ثبت قانون، یک VPN انتخاب کن','info','⇆'),
+  button('به‌روزرسانی فهرست ایران',()=>execute(base.update_iran,[]),'np-light')
+ ])]),
+ card('قوانین ثبت‌شده','قوانین واقعی ذخیره‌شده در /etc/netpilot/manual4.rules',[
+  r.length?node('div','np-tablewrap',node('table','np-table',[
+   node('thead','',node('tr','',['مقصد','مسیر','عملیات'].map(x=>node('th','',x)))),
+   node('tbody','',r.map(x=>node('tr','',[node('td','np-mono',x.target),node('td','',x.route==='vpn'?'VPN فعال':'WAN مستقیم'),node('td','',button('حذف',()=>{if(confirm('قانون حذف شود؟'))execute(plus.route_delete,[x.target]);},'np-small np-outline-danger'))])))
+  ])):hint('هنوز قانون دستی تعریف نشده است.')
+ ])]);}
+function internet(){const w=sys.wan||{};return node('div','np-page',[
+ heading('اتصال اینترنت','WAN از طریق DHCP، IP ثابت یا PPPoE'),
+ card('WAN فعلی','تنظیم دستگاه فیزیکی از نسخه قبلی حفظ می‌شود',[
+  node('div','np-grid-three',[metric('وضعیت',w.up?'متصل':'قطع','رابط '+(w.device||'—'),'info','◎'),metric('آدرس فعلی',w.ip||'—','WAN','neutral','↗'),metric('پروتکل',w.proto||'dhcp','روش اتصال','neutral','⌘')]),
+  select('روش WAN','wan-proto',[['dhcp','DHCP'],['static','Static IP'],['pppoe','PPPoE']],w.proto||'dhcp'),
+  node('div','np-form-grid',[field('IP ثابت','wan-ip','192.0.2.2','text',w.ip||''),field('Mask','wan-mask','255.255.255.0'),field('Gateway','wan-gateway','192.0.2.1'),field('DNS اصلی','wan-dns','1.1.1.1'),field('نام کاربری PPPoE','wan-user','user@isp'),field('رمز PPPoE','wan-password','••••••','password')]),
+  hint('فقط فیلدهای موردنیاز پروتکل انتخاب‌شده اعمال می‌شوند. تغییر WAN ممکن است اتصال را قطع کند.','warn'),
+  button('ذخیره و اتصال',()=>{if(confirm('تنظیم WAN تغییر کند؟'))execute(base.wan,[value('wan-proto'),value('wan-ip'),value('wan-mask'),value('wan-gateway'),value('wan-user'),value('wan-password'),value('wan-dns'),'']);},'np-primary')
+ ])]);}
+function wifi(){
+ const radios=sys.wifi||[];
+ return node('div','np-page',[
+  heading('تنظیمات وای‌فای','نام شبکه، رمز، کانال و حالت امنیتی برای هر رادیوی دستگاه'),
+  radios.length?node('div','np-grid-two',radios.map((r,i)=>card('رادیوی '+r.name+' — '+(r.band==='2g'?'۲.۴ گیگاهرتز':r.band==='5g'?'۵ گیگاهرتز':r.band),'تنظیمات واقعی OpenWrt؛ به‌روزرسانی ممکن است ارتباط وای‌فای را قطع کند',[
+   field('نام شبکه (SSID)','wf-ssid-'+i,'NetPilot-WiFi','text',r.ssid||''),
+   field('رمز وای‌فای (۸ تا ۶۳ کاراکتر)','wf-pass-'+i,'یک رمز قوی','password'),
+   select('کانال','wf-ch-'+i,(r.band==='2g'?['auto','1','6','11']:['auto','36','40','44','48','100','104','108','112','116','120','124','128','132','136','140','149','153','157','161']).map(c=>[c,c==='auto'?'خودکار':c]),'auto'),
+   select('امنیت','wf-enc-'+i,[['sae-mixed','WPA2/WPA3 Mixed'],['sae','WPA3'],['psk2','WPA2']], 'sae-mixed'),
+   select('فعال بودن رادیو','wf-on-'+i,[['1','روشن'],['0','خاموش']],r.disabled?'0':'1'),
+   button('ذخیره رادیو '+r.name,()=>{
+     if(!confirm('تنظیمات وای‌فای رادیو تغییر کند؟ ارتباط کاربرانی که وصل هستند ممکن است قطع شود.'))return;
+     execute(base.wifi,[r.name,value('wf-ssid-'+i),value('wf-pass-'+i),value('wf-on-'+i)==='1',value('wf-ch-'+i),value('wf-enc-'+i)]);
+   },'np-primary')
+  ]))):card('دستگاه فاقد Wi-Fi','در VMware کارت وای‌فای فیزیکی وجود ندارد',[hint('این بخش روی Google Wifi و Linksys دارای رادیو نمایش داده می‌شود.')]),
+  hint('WPA3 در برخی دستگاه‌ها و کلاینت‌های قدیمی پشتیبانی نمی‌شود. در صورت ناسازگاری گزینه WPA2/WPA3 را آزمایش کن.')
+ ]);
+}
+let peerResult='';
+function vpnserver(){
+ const server=controlState.server||{};
+ return node('div','np-page',[
+ heading('VPN Server','سرور WireGuard برای اتصال به شبکه؛ فعال‌سازی و کاربران در یک مسیر'),
+ node('div','np-grid-three',[metric('پیکربندی سرور',server.configured?'ساخته شده':'هنوز ساخته نشده','UDP '+(server.port||51820),'info','⛨'),metric('رابط WireGuard',server.up?'فعال':'خاموش',server.address||'10.91.0.1/24','success','◇'),metric('کاربران سرور',(server.peers||[]).length,'کلید هر کاربر مستقل است','neutral','▣')]),
+ card('راه‌اندازی سرور','UDP 51820 باید از اینترنت تا WAN این ماشین قابل دسترس باشد؛ برای تست محلی این شرط لازم نیست',[
+ button(server.configured?'بررسی و فعال‌سازی مجدد سرور':'راه‌اندازی WireGuard Server',()=>execute(base.server), 'np-primary'),
+ hint('در VMware پشت NAT باید UDP Port Forward تنظیم شود. داشتن IP عمومی یا Port Forward واقعی برای اتصال بیرون لازم است؛ صرف ساختن کاربر، دسترسی اینترنتی ایجاد نمی‌کند.')]),
+ card('ساخت کاربر','اگر سرور هنوز ساخته نشده باشد، ابتدا راه‌اندازی می‌شود و سپس کاربر ساخته می‌شود',[
+ field('نام کاربر','srv-peer-name','phone'),field('IP یا دامنه عمومی روتر؛ بدون پورت','srv-endpoint','vpn.example.com'),
+ button(server.configured?'ساخت کانفیگ کاربر':'راه‌اندازی سرور و ساخت کاربر',()=>execute(async()=>{
+  if(!value('srv-peer-name')||!value('srv-endpoint'))return {ok:false,message:'نام کاربر و IP یا دامنه اتصال را وارد کنید.'};
+  if(!server.configured){let init=await base.server();if(!init.ok)return init;}
+  return base.add_peer(value('srv-endpoint'),value('srv-peer-name'));
+ },[],r=>{peerResult=r.client_config||'';}),'np-primary'),
+ peerResult?el('textarea',{readonly:true,rows:12,class:'np-peer-secret'},peerResult):null,
+ peerResult?button('دانلود کانفیگ کاربر',()=>downloadText('WireGuard-'+(value('srv-peer-name')||'client')+'.conf',peerResult.replace(/^OK:[^\n]*\n/,'')),'np-primary'):null,
+ peerResult?button('پاک کردن کانفیگ از صفحه',()=>{peerResult='';draw();},'np-light'):null]),
+ card('کاربران سرور','حذف کاربر، کلید عمومی آن را از رابط جاری نیز حذف می‌کند',[
+ ...(server.peers||[]).map(p=>node('div','np-profile-row',[node('strong','',p.name),node('span','np-mono',(p.addresses||[]).join(', ')),node('span','',p.last_handshake?'آخرین Handshake: '+new Date(p.last_handshake*1000).toLocaleString('fa-IR'):'هنوز Handshake ندارد'),button('حذف دسترسی',()=>{if(confirm('دسترسی '+p.name+' حذف شود؟'))execute(manager.server_peer_delete,[p.id]);},'np-outline-danger')]))
+ ])]);
+}
+function downloadText(name,text){const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function remote(){
+ const support=controlState.support||{},ip=diagnostics.tailscale_ip||'',active=support.expires>Date.now()/1000;
+ return node('div','np-page',[heading('پشتیبانی از راه دور','Tailscale برای مدیریت؛ مستقل از VPN کاربران'),
+ node('div','np-grid-three',[metric('Tailscale',diagnostics.tailscale_installed?'نصب‌شده':'نصب نیست',support.backend||'حساب هنوز متصل نیست','info','⌁'),metric('IP مدیریتی',ip||'دریافت نشده','آدرس خصوصی دستگاه در Tailscale','neutral','◎'),metric('مجوز پشتیبانی',active?'فعال — '+Math.max(1,Math.ceil((support.expires-Date.now()/1000)/60)).toLocaleString('fa-IR')+' دقیقه مانده':'بسته',active?'تا '+new Date(support.expires*1000).toLocaleString('fa-IR'):'مشتری باید دسترسی را فعال کند',active?'success':'info','◷')]),
+ card('۱. اتصال دستگاه به حساب','روی رایانه پشتیبان هم Tailscale نصب و همان حساب یا حساب مجاز مشترک را استفاده کن',[
+ !diagnostics.tailscale_installed?button('نصب Tailscale',()=>execute(manager.install,['tailscale']),'np-primary'):null,
+ button('دریافت لینک ورود Tailscale',()=>execute(manager.support,['login','',3600],()=>setTimeout(()=>{lastDiag=0;refresh(true);},3000)),'np-primary'),
+ support.login_url?el('a',{href:support.login_url,target:'_blank',rel:'noopener noreferrer','class':'np-button np-light'},'بازکردن لینک تأیید دستگاه'):null,
+ button('تازه‌سازی وضعیت',()=>{lastDiag=0;refresh(true);},'np-light')]),
+ card('۲. اجازه زمان‌دار مشتری','دسترسی فقط به SSH و پنل، فقط از IP پشتیبان مجاز',[
+ field('IP رایانه پشتیبان در Tailscale','support-admin','100.x.y.z','text',support.admin||''),select('مدت دسترسی','support-duration',[['900','۱۵ دقیقه'],['3600','یک ساعت'],['14400','چهار ساعت']],'3600'),
+ button('اجازه پشتیبانی',()=>execute(manager.support,['enable',value('support-admin'),Number(value('support-duration'))]),'np-primary'),button('لغو فوری دسترسی',()=>execute(manager.support,['disable','',3600]),'np-outline-danger'),
+ ip?node('div','np-code','پنل: http://'+ip+'/cgi-bin/luci/admin/netpilot  |  SSH: ssh root@'+ip):null,
+ hint('هنگام اتصال از راه دور رمز مدیریتی همین دستگاه را وارد کن. پورت WAN باز نمی‌شود، subnet داخلی مشتری تبلیغ نمی‌شود و پس از پایان زمان یا reboot مجوز لغو می‌شود. در Tailnet نیز ACL را به پشتیبان‌های مجاز محدود کن.')])]);
+}
+function security(){return node('div','np-page',[heading('امنیت و DNS','نتایج واقعی سیستم؛ وضعیت «بدون نشت» فقط بعد از آزمون مستقل'),
+ node('div','np-grid-four',[
+  metric('فایروال',diagnostics.firewall_checked?'پیکربندی معتبر':'تأیید نشده','fw4 check فقط صحت قواعد را بررسی می‌کند',diagnostics.firewall_checked?'success':'neutral','⬡'),
+  metric('ورودی از WAN',diagnostics.wan_input||'نامشخص','Policy فایروال منطقه WAN',diagnostics.wan_input==='REJECT'?'success':'neutral','⇄'),
+  metric('WireGuard',diagnostics.wireguard_handshake_recent?'Handshake تازه':'تأیید نشده',diagnostics.wireguard_handshake_age!=null?'آخرین Handshake حدود '+diagnostics.wireguard_handshake_age+' ثانیه قبل':'Handshake پیدا نشد','neutral','◇'),
+  metric('محافظت DNS',setupState.dns?(setupState.dns.protect?'روشن':'خاموش'):'—',setupState.dns?.active?'DNS عمومی از مسیر تونل':'در حالت VPN فعال می‌شود',setupState.dns?.protect?'success':'danger','◎')
+ ]),
+ card('DNS مورد استفاده سیستم','مشاهده DNSهای دریافت‌شده از WAN؛ این به‌تنهایی نشت DNS را ثابت یا رد نمی‌کند',[
+  node('div','np-dns-items',(diagnostics.dns_servers||[]).length?diagnostics.dns_servers.map(x=>node('span','np-dns-pill',x)):hint('DNS در فایل resolv.conf.auto پیدا نشد.')),
+  hint('برای اطمینان کامل، از یک دستگاه داخل شبکه سایت تست نشت DNS را باز کن؛ سرورهای نمایش‌داده‌شده نباید متعلق به سرویس‌دهنده اینترنت تو باشند.','warn')
+ ]),
+ dnsCard(),
+ card('سخت‌سازی امنیتی توصیه‌شده','قبل از تحویل به مشتری',[
+  hint('OpenWrt 25.12.6 شامل وصله‌های امنیتی مهم uhttpd و rpcd است؛ نسخه قدیمی را بدون بررسی روی اینترنت عمومی قرار نده.'),
+  hint('رمز قوی، HTTPS محلی یا تونل مدیریتی، جلوگیری از دسترسی WAN به پنل، بکاپ رمزگذاری‌شده و به‌روزرسانی‌های بررسی‌شده ضروری‌اند.'),
+  button('پشتیبانی امن',()=>{current='remote';draw();},'np-light')
+ ])
+]);}
+function settings(){return node('div','np-page',[heading('تنظیمات NetPilot','مدیریت نمای ظاهری و دسترسی نگهداری روتر'),
+ node('div','np-grid-two',[
+ card('ظاهر پنل','بدون وابستگی به اینترنت و فونت آنلاین',[
+  node('div','np-inline',[button('☀ روشن',()=>{theme='light';try{localStorage.setItem('netpilot-theme',theme)}catch(e){}draw();},'np-light'),button('☾ تاریک',()=>{theme='dark';try{localStorage.setItem('netpilot-theme',theme)}catch(e){}draw();},'np-light')]),
+  hint('فونت ایران‌سنس ارسالی شما و Vazirmatn به‌صورت محلی همراه این نسخه هستند؛ نیازی به نصب فونت روی ویندوز یا اتصال به اینترنت نیست. فونت و اندازه را از گزینه‌های زیر انتخاب کنید.'),
+ select('فونت پنل','font-choice',[['iransans','ایران‌سنس (پیش‌فرض)'],['vazirmatn','Vazirmatn فارسی'],['system','فونت سیستم / Tahoma']],fontPreference),select('اندازه نوشته','font-size',[['normal','معمولی'],['large','درشت']],fontSizePreference),button('اعمال فونت',()=>{fontPreference=value('font-choice');fontSizePreference=value('font-size');try{localStorage.setItem('netpilot-font',fontPreference);localStorage.setItem('netpilot-font-size',fontSizePreference);}catch(e){}draw();},'np-primary')
+ ]),
+ card('نگهداری سیستم','اطلاعات مدیریت و بازگشت به پنل قبلی',[
+  node('div','np-keyvalue',[node('span','','IP روتر'),node('strong','',sys.lan_ip||'—')]),
+  node('div','np-keyvalue',[node('span','','مدل سخت‌افزار'),node('strong','',sys.hardware?.profile||sys.board||'—')]),
+  button('راه‌اندازی مجدد روتر',askReboot,'np-outline-danger'),
+  button('ورود به مدیریت تخصصی LuCI',()=>{window.location.href='/cgi-bin/luci/admin/status/overview';},'np-light')
+ ])]),
+ hint('برای بازگرداندن نسخه قبلی، با SSH این دستور را اجرا کن: sh /etc/netpilot-backup/latest/rollback.sh — تنظیمات LAN و WAN به وضعیت پیش از نصب برمی‌گردند.')
+]);}
+function toggle(label,id,checked,onchange,disabled=false){
+ return el('label',{class:'np-toggle-row'+(disabled?' disabled':'')},[
+ node('span','',label),el('input',{id,type:'checkbox',checked:!!checked,disabled,change:e=>onchange(e.target.checked)}),node('span','np-toggle-track',[]) ]);
+}
+function bypass(){
+ const b=controlState.bypass||{};
+ if(!bypassDraft)bypassDraft={enabled:!!b.enabled,scope:'lan',services:[...(b.services||[])],countries:[...(b.countries||[])],custom:[...(b.custom||[])]};
+ function choose(group,id,on){bypassDraft[group]=bypassDraft[group].filter(x=>x!==id);if(on)bypassDraft[group].push(id);}
+ const tabs=node('div','np-segmented',[button('سرویس‌ها و سایت‌ها',()=>{bypassTab='services';draw();},bypassTab==='services'?'np-primary':'np-light'),button('کشورها',()=>{bypassTab='countries';draw();},bypassTab==='countries'?'np-primary':'np-light')]);
+ return node('div','np-page',[
+ heading('Bypass و استثناهای VPN','مقصدهای انتخابی از اینترنت اصلی WAN خارج می‌شوند',button('↻ تازه‌سازی وضعیت',()=>refresh(true),'np-light')),
+ hint('دامنه اثر: فقط LAN. پورت اختصاصی WAN فایروال همچنان همه مقصدها را از VPN می‌فرستد. Bypass فیلترینگ اینترنت اصلی را برطرف نمی‌کند.'),
+ card('فعال‌بودن استثناها','اعمال سرویس، کشور و مقصد سفارشی در کنار هم',[
+ toggle('Bypass فعال باشد','bypass-enabled',bypassDraft.enabled,on=>{bypassDraft.enabled=on;}),
+ node('div','np-inline',[node('span','np-pill',b.enabled?'تنظیم ذخیره‌شده: فعال':'تنظیم ذخیره‌شده: خاموش'),node('span','np-pill','DNS nftset: '+(b.dns_ready?'آماده':'نیازمند آماده‌سازی')),node('span','np-pill','رنج اعمال‌شده: '+(b.applied?.prefixes||0))]),
+ !b.dns_ready?node('div','',[hint('برای Bypass سرویس و دامنه، موتور DNS کامل لازم است. آماده‌سازی از بسته‌های رسمیِ همراه ارتقا انجام می‌شود و تنظیم DHCP حفظ می‌شود.','warn'),button('آماده‌سازی DNS برای Bypass',()=>execute(manager.bypass_engine,[],()=>setTimeout(()=>refresh(true),4000)),'np-primary')]):null
+ ]),
+ tabs,
+ bypassTab==='services'?card('سرویس‌های آماده','دامنه‌ها و زیردامنه‌های سرویس؛ Telegram علاوه بر دامنه، رنج‌های IP شناخته‌شده هم دارد',[
+ node('div','np-service-grid',(b.catalog||[]).map(item=>node('article','np-service-tile',[
+ node('div','np-service-heading',[node('span','np-service-icon',item.icon||'↪'),node('strong','',item.name)]),
+ toggle('اتصال مستقیم','svc-'+item.id,bypassDraft.services.includes(item.id),on=>choose('services',item.id,on))
+ ]))),
+ hint('تشخیص دامنه با DNS همین روتر انجام می‌شود؛ DNS خصوصی/DoH آن را دور می‌زند. IPهای مشترک CDN ممکن است روی سرویس‌های دیگر هم اثر بگذارند. پس از تغییر قانون، اتصال سرویس را دوباره باز کنید.')
+ ]):card('کشورها','رنج‌های عمومی IPv4 کشور؛ ابتدا دریافت، سپس انتخاب و ذخیره',[
+ node('div','np-service-grid',(b.country_catalog||[]).map(item=>node('article','np-service-tile',[
+ node('div','np-service-heading',[node('span','np-country-flag',item.flag),node('strong','',item.name)]),
+ toggle(item.ready?item.prefixes+' رنج آماده':'هنوز دریافت نشده','cc-'+item.id,bypassDraft.countries.includes(item.id),on=>choose('countries',item.id,on),!item.ready),
+ button(item.ready?'به‌روزرسانی فهرست':'دریافت فهرست',()=>execute(manager.bypass_country,[item.id],()=>setTimeout(()=>refresh(true),4000)),'np-small np-light')
+ ]))),hint('انتخاب کشور فقط به مکان ثبت IP مربوط است؛ زبان سایت، ملیت کاربر و مکان واقعی CDN را تضمین نمی‌کند.')
+ ]),
+ card('مقصد سفارشی','هر دامنه، IPv4 یا CIDR در یک خط؛ *.example.com و example.com شامل زیردامنه‌ها هستند',[
+ el('textarea',{id:'bypass-custom',rows:4,class:'np-custom-targets',placeholder:'example.com\n1.1.1.1\n203.0.113.0/24',input:e=>{bypassDraft.custom=e.target.value.split(/[\s,]+/).filter(Boolean);}},bypassDraft.custom.join('\n')),
+ button('ذخیره و اعمال Bypass',()=>{const field=$('bypass-custom');if(field)bypassDraft.custom=field.value.split(/[\s,]+/).filter(Boolean);execute(manager.bypass_save,[JSON.stringify(bypassDraft)],()=>{bypassDraft=null;});},'np-primary')
+ ]),
+ b.download_log?card('گزارش دریافت کشور','نتیجه آخرین درخواست',[node('pre','np-code',b.download_log)]):null,
+ b.install_log?card('گزارش آماده‌سازی DNS','نتیجه نصب موتور nftset',[node('pre','np-code',b.install_log)]):null
+ ]);
+}
+async function loadSystem(){try{const r=await manager.system_status();if(!r?.ok)throw Error(r?.message||'خطا');systemState=r;if(current==='system')draw();}catch(e){info(e.message,true);}}
+function system(){
+ const s=systemState||{},mem=s.memory||{},used=Math.max(0,(mem.total||0)-(mem.available??mem.free??0)),disk=s.disk||{};
+ const uptime=Number(s.uptime)||0,days=Math.floor(uptime/86400),hours=Math.floor(uptime%86400/3600),minutes=Math.floor(uptime%3600/60);
+ return node('div','np-page',[
+ heading('وضعیت سیستم','اطلاعات زنده خود روتر؛ گزارش‌ها با حذف سطرهای دارای رمز و کلید',button('↻ تازه‌سازی',loadSystem,'np-light')),
+ node('div','np-grid-four',[
+ metric('دستگاه',s.board||'در حال دریافت…','Kernel '+(s.kernel||'—'),'info','▣'),
+ metric('مدت روشن‌بودن',days+' روز '+hours+' ساعت '+minutes+' دقیقه','از آخرین راه‌اندازی','success','◷'),
+ metric('حافظه RAM',fmtBytes(used), 'از '+fmtBytes(mem.total||0),'violet','▤'),
+ metric('فضای مصرف‌شده',fmtBytes(disk.used||0),'از '+fmtBytes(disk.total||0),'neutral','▥')]),
+ node('div','np-grid-two',[
+ card('پردازش و حافظه','دادهٔ system.info و فایل‌سیستم خود دستگاه',[
+ node('div','np-keyvalue',[node('span','','Load average 1 / 5 / 15'),node('strong','np-mono',(s.load||[]).map(x=>Number(x).toFixed(2)).join(' / ')||'—')]),
+ node('div','np-keyvalue',[node('span','','RAM قابل استفاده'),node('strong','',fmtBytes(mem.available??mem.free??0))]),
+ node('div','np-keyvalue',[node('span','','فضای آزاد'),node('strong','',fmtBytes(disk.free||0))]),
+ node('div','np-keyvalue',[node('span','','OpenWrt'),node('strong','',s.release?.version||'—')])]),
+ card('ترافیک زنده WAN','از زمان بازشدن پنل؛ گزارش تاریخی روزانه نیست',[buildPlot()])]),
+ card('System Log','۱۰۰ سطر آخر؛ پس از درخواست خوانده می‌شود',[
+ button('دریافت گزارش سیستم',async()=>{try{const r=await manager.system_log();if(!r?.ok)throw Error(r?.message||'خطا');systemLog=r.output||'گزارشی ثبت نشده';draw();}catch(e){info(e.message,true);}},'np-primary'),
+ systemLog?node('pre','np-code',systemLog):hint('برای مشاهده، دکمه دریافت گزارش را بزنید.')])
+ ]);
+}
+/* ---- Setup wizard, DNS protection, backup and health check (netpilot_setup) ---- */
+function wizardDraft(){
+ const st=setupState,k='setup:wizard';
+ if(!formDrafts[k])formDrafts[k]={lan_ip:st.lan?.ip||'',lan_mask:st.lan?.mask||'255.255.255.0',wan_proto:st.wan?.proto||'dhcp',wan_ip:st.wan?.ip||'',wan_mask:st.wan?.mask||'255.255.255.0',wan_gateway:st.wan?.gateway||'',wan_dns:(st.wan?.dns||[]).join(' '),pppoe_username:st.wan?.username||'',pppoe_password:'',hostname:st.hostname||'',timezone:st.timezone||'Asia/Tehran',password:'',password2:''};
+ return formDrafts[k];
+}
+function wfield(label,key,placeholder='',type='text',help=''){
+ const d=wizardDraft(),input=el('input',{id:'wz-'+key,type,placeholder,value:d[key]||'',autocomplete:type==='password'?'new-password':'off',dir:'ltr'},[]);
+ input.addEventListener('input',e=>{d[key]=e.target.value;});
+ return node('label','np-field',[node('span','',label),input,help?node('small','np-field-help',help):null]);
+}
+function wizardSteps(){
+ const names=['شبکه داخلی','اینترنت','امنیت و سیستم','بازبینی'];
+ return node('ol','np-steps',names.map((n,i)=>el('li',{'class':i===wizardStep?'active':i<wizardStep?'done':''},[node('span','np-step-num',i<wizardStep?'✓':String(i+1).replace(/\d/g,c=>'۰۱۲۳۴۵۶۷۸۹'[c])),node('span','',n)])));
+}
+function wizardBody(){
+ const d=wizardDraft(),st=setupState;
+ if(wizardStep===0)return [
+  hint('این آدرسی است که کامپیوترها و گوشی‌های شبکه برای ورود به پنل استفاده می‌کنند. اگر نمی‌دانی، همین مقدار فعلی را نگه دار.'),
+  node('div','np-form-grid',[wfield('IP ثابت روتر','lan_ip','192.168.1.1','text','مثال: 192.168.1.1 یا 10.10.0.1'),wfield('ماسک شبکه','lan_mask','255.255.255.0','text','برای اغلب شبکه‌ها 255.255.255.0')]),
+  (st.ports||[]).length?node('div','np-ports',(st.ports||[]).map(p=>node('span','np-port '+(p.link?'up':'down'),[node('b','',p.name),node('small','',p.link?'لینک برقرار':'بدون کابل')]))):null,
+  hint('پس از ذخیره، پنل به آدرس جدید منتقل می‌شود و باید ظرف ۵ دقیقه آن را تأیید کنی؛ در غیر این صورت آدرس قبلی خودکار برمی‌گردد و دسترسی از دست نمی‌رود.','info')];
+ if(wizardStep===1){
+  const proto=d.wan_proto;
+  return [
+  node('div','np-segmented',[['dhcp','خودکار (DHCP)'],['static','IP ثابت'],['pppoe','PPPoE']].map(([v,t])=>button(t,()=>{d.wan_proto=v;draw();},proto===v?'np-primary':'np-light'))),
+  proto==='dhcp'?hint('آدرس از مودم یا شبکه بالادستی گرفته می‌شود. در VMware با شبکه NAT یا Bridged همین گزینه درست است.'):null,
+  proto==='static'?node('div','np-form-grid',[wfield('IP اینترنت','wan_ip','192.168.0.2'),wfield('ماسک','wan_mask','255.255.255.0'),wfield('Gateway','wan_gateway','192.168.0.1')]):null,
+  proto==='pppoe'?node('div','np-form-grid',[wfield('نام کاربری PPPoE','pppoe_username'),wfield('رمز PPPoE','pppoe_password','بدون تغییر','password')]):null,
+  wfield('DNS دلخواه (اختیاری)','wan_dns','1.1.1.1 9.9.9.9','text','خالی بماند تا DNS سرویس‌دهنده استفاده شود'),
+  node('div','np-keyvalue',[node('span','','وضعیت فعلی WAN'),node('strong','',st.wan?.status?.up?('متصل — '+(st.wan.status.ip||'')):'قطع')])];
+ }
+ if(wizardStep===2)return [
+  node('div','np-form-grid',[wfield('رمز جدید مدیر','password','حداقل ۸ کاراکتر','password',st.password_set?'خالی بماند تا رمز فعلی حفظ شود':'برای امنیت پنل الزامی است'),wfield('تکرار رمز','password2','','password')]),
+  node('div','np-form-grid',[wfield('نام دستگاه','hostname','NetPilot'),node('label','np-field',[node('span','','منطقه زمانی'),(()=>{const sel=el('select',{id:'wz-timezone'},(st.timezones||['Asia/Tehran','UTC']).map(z=>el('option',{value:z},z)));sel.value=d.timezone;sel.addEventListener('change',e=>{d.timezone=e.target.value;});return sel;})()])])];
+ const lanChanged=d.lan_ip&&(d.lan_ip!==st.lan?.ip||d.lan_mask!==st.lan?.mask);
+ return [node('div','np-review',[
+  node('div','np-keyvalue',[node('span','','شبکه داخلی'),node('strong','np-mono',d.lan_ip+' / '+d.lan_mask+(lanChanged?'  (تغییر)':''))]),
+  node('div','np-keyvalue',[node('span','','اینترنت'),node('strong','',{dhcp:'DHCP خودکار',static:'IP ثابت '+d.wan_ip,pppoe:'PPPoE '+d.pppoe_username}[d.wan_proto])]),
+  node('div','np-keyvalue',[node('span','','رمز مدیر'),node('strong','',d.password?'تغییر می‌کند':(st.password_set?'بدون تغییر':'⚠ تنظیم نشده'))]),
+  node('div','np-keyvalue',[node('span','','نام و منطقه زمانی'),node('strong','',(d.hostname||'—')+' · '+d.timezone)])]),
+  lanChanged?hint('بعد از ذخیره به http://'+d.lan_ip+'/ منتقل می‌شوی. اگر کامپیوترت IP ثابت دارد، آن را روی «خودکار» بگذار یا دستی در همان شبکه تنظیم کن.','warn'):null];
+}
+function wizardValid(){
+ const d=wizardDraft(),ipre=/^(\d{1,3}\.){3}\d{1,3}$/,ok=v=>ipre.test(v)&&v.split('.').every(n=>+n<=255);
+ if(wizardStep===0&&(!ok(d.lan_ip)||!ok(d.lan_mask)))return 'IP یا ماسک شبکه داخلی نامعتبر است.';
+ if(wizardStep===1&&d.wan_proto==='static'&&(!ok(d.wan_ip)||!ok(d.wan_mask)||!ok(d.wan_gateway)))return 'IP، ماسک یا Gateway اینترنت نامعتبر است.';
+ if(wizardStep===1&&d.wan_proto==='pppoe'&&!d.pppoe_username)return 'نام کاربری PPPoE را وارد کن.';
+ if(wizardStep===1&&d.wan_dns&&!d.wan_dns.split(/[ ,]+/).filter(Boolean).every(ok))return 'آدرس DNS نامعتبر است.';
+ if(wizardStep===2&&d.password&&d.password.length<8)return 'رمز باید دست‌کم ۸ کاراکتر باشد.';
+ if(wizardStep===2&&d.password!==d.password2)return 'تکرار رمز با رمز یکسان نیست.';
+ if(wizardStep===2&&d.hostname&&!/^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(d.hostname))return 'نام دستگاه فقط حروف انگلیسی، عدد و خط تیره.';
+ return '';
+}
+async function wizardApply(){
+ const d=wizardDraft(),st=setupState,changedWan=d.wan_proto!==st.wan?.proto||d.wan_proto!=='dhcp'||(d.wan_dns||'')!==(st.wan?.dns||[]).join(' ');
+ if(loading)return;loading=true;
+ try{
+  const r=await setup.apply(d.lan_ip,d.lan_mask,changedWan?d.wan_proto:'',d.wan_ip,d.wan_mask,d.wan_gateway,d.wan_dns,d.pppoe_username,d.pppoe_password,d.hostname!==st.hostname?d.hostname:'',d.timezone!==st.timezone?d.timezone:'',d.password);
+  if(!r?.ok)throw Error(r?.message||'پاسخ نامعتبر');
+  info(r.message);delete formDrafts['setup:wizard'];wizardStep=0;
+  if(r.redirect){showRedirect(r.redirect);return;}
+  await loadSetup();
+ }catch(e){info('ذخیره ناموفق: '+e.message,true);}finally{loading=false;}
+}
+function showRedirect(url){
+ const root=$('np-root');if(!root)return;
+ let left=20;const count=node('strong','np-countdown','۲۰');
+ root.replaceChildren(node('div','np-redirect',[node('h2','','آدرس روتر تغییر کرد'),node('p','','شبکه در حال راه‌اندازی دوباره است. اگر کامپیوترت آدرس را از روتر می‌گیرد، کابل یا Wi-Fi را یک بار قطع و وصل کن.'),count,el('a',{href:url,'class':'np-button np-primary'},'رفتن به '+url),node('small','','در صفحه جدید «تأیید آدرس جدید» را بزن؛ بدون تأیید، آدرس قبلی پس از ۵ دقیقه برمی‌گردد.')]));
+ const t=setInterval(()=>{left--;count.textContent=String(Math.max(left,0)).replace(/\d/g,c=>'۰۱۲۳۴۵۶۷۸۹'[c]);if(left<=0){clearInterval(t);window.location.href=url;}},1000);
+}
+function dnsCard(){
+ const d=setupState.dns||{},servers=(d.servers||[]).join(' ');
+ return card('محافظت از نشت DNS','در حالت‌های VPN، پرس‌وجوهای DNS خود روتر هم از داخل تونل به DNS عمومی ارسال می‌شوند',[
+  toggle('محافظت DNS فعال باشد','dns-protect',d.protect!==false,on=>{formDrafts['setup:dns-protect']=on;}),
+  field('سرورهای DNS (حداکثر ۴)','dns-servers','1.1.1.1 9.9.9.9','text',servers),
+  node('div','np-inline',[node('span','np-pill '+(d.active?'good':''),d.active?'اکنون از مسیر تونل':'در انتظار روشن شدن VPN'),button('ذخیره و اعمال',()=>execute(setup.dns,[formDrafts['setup:dns-protect']??(d.protect!==false),value('dns-servers')],()=>loadSetup()),'np-primary')]),
+  hint('اگر تونل قطع شود، ترافیک کاربران مسدود می‌ماند ولی DNS روتر موقتاً از اینترنت مستقیم پاسخ می‌گیرد تا اتصال دوباره VPN ممکن باشد.')]);
+}
+function backupCard(){
+ return card('پشتیبان و بازگردانی','پروفایل‌ها، اشتراک‌ها، کلیدها و تنظیمات NetPilot؛ تنظیمات شبکه و Wi-Fi شامل نمی‌شوند',[
+  node('div','np-inline',[
+   button('⬇ دریافت فایل پشتیبان',async()=>{try{const r=await setup.backup();if(!r?.ok)throw Error(r?.message);const bin=Uint8Array.from(atob(r.data),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bin],{type:'application/gzip'}));const a=document.createElement('a');a.href=url;a.download=r.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);info(r.message);}catch(e){info('پشتیبان‌گیری ناموفق: '+e.message,true);}},'np-primary'),
+   el('label',{'class':'np-button np-light np-file'},['⬆ بازگردانی از فایل',el('input',{type:'file',accept:'.gz,.tgz,application/gzip',change:e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;if(f.size>6*1024*1024){info('فایل بیش از حد بزرگ است.',true);return;}if(!confirm('تنظیمات فعلی NetPilot با «'+f.name+'» جایگزین شود؟ یک نسخه از تنظیمات فعلی روی روتر نگه داشته می‌شود.'))return;const rd=new FileReader();rd.onload=()=>execute(setup.restore,[String(rd.result).split(',')[1]||''],()=>loadSetup());rd.readAsDataURL(f);}},[])])]),
+  hint('فایل پشتیبان کلیدهای خصوصی و رمزهای VPN را دارد؛ آن را جایی امن نگه دار و برای کسی نفرست.','warn')]);
+}
+function setupPage(){
+ const st=setupState;
+ if(!st.ok)return node('div','np-page',[heading('راه‌اندازی و پشتیبان','در حال دریافت وضعیت…'),button('تلاش دوباره',loadSetup,'np-light')]);
+ return node('div','np-page',[
+ heading('راه‌اندازی و پشتیبان','آدرس شبکه، اینترنت، رمز مدیر، محافظت DNS و پشتیبان تنظیمات',button('↻ تازه‌سازی',loadSetup,'np-light')),
+ st.lan?.pending?node('div','np-onboard warn',[node('div','',[node('strong','','آدرس جدید شبکه داخلی منتظر تأیید است'),node('p','','اگر این صفحه را از آدرس '+st.lan.pending+' می‌بینی، تأیید کن تا تغییر دائمی شود.')]),button('تأیید آدرس جدید',()=>execute(setup.confirm,[],()=>loadSetup()),'np-primary')]):null,
+ card(st.setup_done?'تنظیمات پایه روتر':'راه‌اندازی اولیه',st.setup_done?'هر زمان می‌توانی این مراحل را دوباره انجام دهی':'چهار قدم کوتاه؛ هیچ چیز تا مرحله آخر ذخیره نمی‌شود',[
+  wizardSteps(),node('div','np-wizard-body',wizardBody()),
+  node('div','np-wizard-actions',[
+   wizardStep>0?button('→ قبلی',()=>{wizardStep--;draw();},'np-light'):node('span','',''),
+   wizardStep<3?button('بعدی ←',()=>{const e=wizardValid();if(e){info(e,true);return;}wizardStep++;draw();},'np-primary'):button('✓ ذخیره و اعمال',wizardApply,'np-primary')])],'np-wizard'),
+ node('div','np-grid-two',[dnsCard(),backupCard()]),
+ card('راه‌اندازی از کنسول','برای VMware یا وقتی پنل در دسترس نیست',[node('pre','np-code','netpilot-setup            منوی راه‌اندازی\nnetpilot-setup --status   نمایش آدرس‌ها'),hint('در نسخه OVF، کارت شبکه ۱ (eth0) شبکه داخلی و کارت شبکه ۲ (eth1) اینترنت است.')]),
+ ]);
+}
+function health(){
+ const r=healthResult,checks=r?.checks||[],bad=checks.filter(c=>!c.ok).length;
+ return node('div','np-page',[
+ heading('بررسی سلامت','اینترنت، DNS، تونل، ساعت و فضای دستگاه را در چند ثانیه بررسی می‌کند',button(healthBusy?'در حال بررسی…':'↻ بررسی دوباره',runHealth,'np-primary')),
+ r?node('div','np-health-summary '+(bad?'warn':'good'),[node('span','np-health-big',bad?'!':'✓'),node('div','',[node('strong','',r.message),node('small','',new Date().toLocaleTimeString('fa-IR'))])]):hint(healthBusy?'در حال اجرای آزمون‌ها…':'برای شروع «بررسی دوباره» را بزن.'),
+ node('div','np-check-list',checks.map(c=>node('div','np-check '+(c.ok?'ok':'fail'),[node('span','np-check-ico',c.ok?'✓':'✕'),node('div','',[node('strong','',c.label),node('small','',c.detail),c.fix?node('p','np-check-fix',c.fix):null])])))
+ ]);
+}
+function draw(){
+ const root=$('np-root');if(!root)return;
+ root.className='np-shell '+(theme==='dark'?'dark':'light')+' font-'+fontPreference+' text-'+fontSizePreference;
+ branding();
+ const pages={dashboard,health,setup:setupPage,devices,dhcp,vpn,vpnserver,wifi,remote,routing,bypass,system,internet,security,settings};
+ root.replaceChildren(nav(),node('main','np-main',[headerBar(),node('div','np-content',(pages[current]||dashboard)())]));
+ const active=root.querySelector('.np-navitem.selected'),bar=active?.parentElement;
+ if(bar&&bar.scrollWidth>bar.clientWidth)bar.scrollLeft=active.offsetLeft-(bar.clientWidth-active.offsetWidth)/2;
+}
+return view.extend({
+ load:()=>Promise.all([base.status(),plus.monitor(),plus.routes(),next.status().catch(()=>({})),next.profiles().catch(()=>({profiles:[]})),manager.state().catch(()=>({})),setup.state().catch(()=>({}))]),
+ render:function(data){
+  sys=data[0]||{};stats=data[1]||{};routeState=data[2]||{rules:[]};diagnostics=data[3]||{};storedProfiles=data[4]?.profiles||[];controlState=data[5]||{};setupState=data[6]||{};lastDiag=Date.now();
+  if(setupState.ok&&!setupState.setup_done)current='setup';
+  try{theme=localStorage.getItem('netpilot-theme')||'dark';if(localStorage.getItem('netpilot-font-schema')!=='0130'){localStorage.setItem('netpilot-font','iransans');localStorage.setItem('netpilot-font-schema','0130');}fontPreference=localStorage.getItem('netpilot-font')||'iransans';fontSizePreference=localStorage.getItem('netpilot-font-size')||'normal';}catch(e){}
+  let fonts=document.createElement('link');fonts.rel='stylesheet';fonts.href=L.resource('netpilot/fonts.css')+'?v=0130';document.head.appendChild(fonts);
+  for(const sheet of ['console.css','v09-additions.css','v014.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0140';document.head.appendChild(link);}
+  let root=el('div',{id:'np-root',dir:'rtl','class':'np-shell light'},[]);
+  requestAnimationFrame(draw);
+  // No polling while the tab is hidden: each status call starts several processes on the router.
+  poll.add(()=>document.hidden?Promise.resolve():refresh(false),5);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh(true);});
+  return root;
+ },handleSave:null,handleSaveApply:null,handleReset:null
+});

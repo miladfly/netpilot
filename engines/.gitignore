@@ -1,0 +1,3 @@
+# Verified engine binaries (not tracked; see tools/build-release.sh)
+*
+!.gitignore

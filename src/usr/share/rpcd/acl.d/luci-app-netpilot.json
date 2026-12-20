@@ -1,0 +1,96 @@
+{
+  "luci-app-netpilot": {
+    "description": "NetPilot: authenticated LuCI access to the NetPilot RPC objects",
+    "read": {
+      "ubus": {
+        "netpilot": [
+          "status"
+        ],
+        "netpilot_plus": [
+          "monitor",
+          "routes"
+        ],
+        "netpilot_next": [
+          "status",
+          "profiles",
+          "public_ips"
+        ],
+        "netpilot_control": [
+          "state",
+          "system_status"
+        ],
+        "uci": [
+          "get"
+        ],
+        "netpilot_setup": [
+          "state"
+        ]
+      },
+      "uci": [
+        "luci"
+      ]
+    },
+    "write": {
+      "ubus": {
+        "netpilot": [
+          "wan",
+          "wifi",
+          "mode",
+          "proxy",
+          "wireguard",
+          "server",
+          "add_peer",
+          "update_iran",
+          "confirm_lan"
+        ],
+        "netpilot_plus": [
+          "dhcp_save",
+          "reserve",
+          "unreserve",
+          "route_save",
+          "route_delete",
+          "reboot"
+        ],
+        "netpilot_next": [
+          "openvpn_import",
+          "openvpn_delete"
+        ],
+        "netpilot_control": [
+          "system_log",
+          "install",
+          "openvpn",
+          "native",
+          "awg",
+          "output",
+          "failover",
+          "support",
+          "limits",
+          "profile_save",
+          "profile_connect",
+          "profile_delete",
+          "profile_failover",
+          "diagnostic",
+          "profile_rename",
+          "bypass_save",
+          "bypass_country",
+          "bypass_engine",
+          "subscription_add",
+          "subscription_refresh",
+          "subscription_delete",
+          "subscription_test",
+          "link_import",
+          "server_peer_delete",
+          "device_route"
+        ],
+        "netpilot_setup": [
+          "apply",
+          "confirm",
+          "dns",
+          "backup",
+          "restore",
+          "health"
+        ]
+      }
+    }
+  }
+}
