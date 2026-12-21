@@ -17,7 +17,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends busybox shellcheck nftables jq \
-            qemu-utils libxml2-utils cmake libjson-c-dev zlib1g-dev libffi-dev
+            qemu-utils libxml2-utils cmake libjson-c-dev zlib1g-dev libffi-dev \
+            openssh-server dropbear-bin curl
 
       - name: Build ucode
         run: |

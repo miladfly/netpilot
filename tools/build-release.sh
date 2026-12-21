@@ -13,6 +13,12 @@
 # (or set AWG_BINARY=/path) and it is included when its SHA-256 matches
 # src/usr/share/netpilot/awg-engine.json. Without it the package is built
 # without AmneziaWG; a mismatching binary stops the build.
+#
+# Remote support: set SUPPORT_HUB_URL=https://support.example.com and
+# SUPPORT_HUB_TOKEN=<enrol token> to build routers that already know your
+# support hub (customers then only press "start session"). Keep such builds
+# to yourself: the token lets a router register on your hub.
+# The hub itself is packed as dist/netpilot-hub-<version>.tar.gz.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -36,6 +42,11 @@ for target in $TARGETS; do
  mkdir -p "$PKG/payload/usr/share/netpilot"
  printf '%s\n' "$VERSION" > "$PKG/payload/usr/share/netpilot/VERSION"
  printf '%s\n' "$target" > "$PKG/payload/usr/share/netpilot/TARGET"
+ if [ -n "${SUPPORT_HUB_URL:-}" ]; then
+  printf '%s' "$SUPPORT_HUB_URL" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?$' || { echo 'SUPPORT_HUB_URL must look like https://support.example.com' >&2; exit 1; }
+  printf '%s' "${SUPPORT_HUB_TOKEN:-}" | grep -Eq '^[A-Za-z0-9_-]{24,128}$' || { echo 'SUPPORT_HUB_TOKEN is missing or malformed' >&2; exit 1; }
+  jq -n --arg url "$SUPPORT_HUB_URL" --arg token "$SUPPORT_HUB_TOKEN" '{url:$url,token:$token}' > "$PKG/payload/usr/share/netpilot/support-hub.json"
+ fi
 
  AWG="${AWG_BINARY:-engines/$TARGET_ARCH/netpilot-awg}"
  EXPECT="$(jq -r --arg a "$TARGET_ARCH" '.sha256[$a] // empty' src/usr/share/netpilot/awg-engine.json)"
@@ -64,3 +75,15 @@ for target in $TARGETS; do
  echo "$OUT/$NAME.tar.gz  ($(wc -l < "$PKG/manifest.txt") files, AmneziaWG $AWG_STATE)"
  rm -rf "$STAGE"; trap - EXIT
 done
+
+# The support hub (runs on your own server, not on routers).
+HUB="netpilot-hub-$VERSION"
+STAGE="$(mktemp -d)"; trap 'rm -rf "$STAGE"' EXIT
+mkdir -p "$STAGE/$HUB"
+cp hub/netpilot-hub.py hub/install.sh hub/Caddyfile.example "$STAGE/$HUB/"
+cp docs/remote-support.md "$STAGE/$HUB/README.md"
+EPOCH="$(git log -1 --format=%ct 2>/dev/null || echo 0)"
+tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$EPOCH" -C "$STAGE" -cf - "$HUB" | gzip -9n > "$OUT/$HUB.tar.gz"
+(cd "$OUT" && sha256sum "$HUB.tar.gz" > "$HUB.tar.gz.sha256")
+echo "$OUT/$HUB.tar.gz  (support hub)"
+rm -rf "$STAGE"; trap - EXIT

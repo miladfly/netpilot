@@ -18,7 +18,7 @@ for target in whw01 x86-64; do
  P="$W/x/netpilot-$VERSION-$target"
  (cd "$P" && sha256sum -c SHA256SUMS >/dev/null 2>&1) && ok "$target: SHA256SUMS verifies" || bad "$target: SHA256SUMS"
  [ "$(wc -l < "$P/manifest.txt")" = "$(cd "$P/payload" && find . -type f | wc -l)" ] && ok "$target: manifest lists every payload file" || bad "$target: manifest mismatch"
- for f in usr/share/rpcd/ucode/netpilot_setup.uc usr/sbin/netpilot-setup usr/libexec/netpilot/dns-guard.sh etc/profile.d/netpilot-setup.sh usr/share/netpilot/VERSION www/luci-static/resources/netpilot/v014.css www/luci-static/resources/netpilot/theme.css; do
+ for f in usr/share/rpcd/ucode/netpilot_setup.uc usr/sbin/netpilot-setup usr/libexec/netpilot/dns-guard.sh etc/profile.d/netpilot-setup.sh usr/share/netpilot/VERSION www/luci-static/resources/netpilot/v014.css www/luci-static/resources/netpilot/theme.css usr/libexec/netpilot/support-hub.uc etc/init.d/netpilot-support-tunnel lib/upgrade/keep.d/netpilot-support; do
   grep -qx "$f" "$P/manifest.txt" || bad "$target: $f missing"
  done
  [ "$(cat "$P/payload/usr/share/netpilot/TARGET")" = "$target" ] && ok "$target: target marker" || bad "$target: target marker"
@@ -26,6 +26,15 @@ for target in whw01 x86-64; do
  else grep -q whw01 "$P/manifest.txt" && bad 'x86-64: WHW01 files leaked in' || ok 'x86-64: no WHW01 files'; fi
  if grep -rlE 'BEGIN (OPENSSH|RSA|EC) PRIVATE KEY|PrivateKey *= *[A-Za-z0-9+/]{43}=' "$P/payload" >/dev/null; then bad "$target: private key material in payload"; else ok "$target: no key material"; fi
 done
+
+H="dist/netpilot-hub-$VERSION.tar.gz"
+if [ -f "$H" ]; then
+ tar -tzf "$H" | grep -q "netpilot-hub-$VERSION/netpilot-hub.py" && tar -tzf "$H" | grep -q 'install.sh' && ok 'support hub package' || bad 'support hub package contents'
+else bad 'support hub package missing'; fi
+grep -q 'support-hub.json' dist/*/manifest.txt 2>/dev/null && bad 'hub token in a default build' || ok 'default build carries no hub token'
+SUPPORT_HUB_URL=https://support.example.com SUPPORT_HUB_TOKEN=abcdefghijklmnopqrstuvwxyz012345 sh tools/build-release.sh x86-64 >/dev/null || bad 'build with a support hub preset failed'
+tar -xzOf "dist/netpilot-$VERSION-x86-64.tar.gz" "netpilot-$VERSION-x86-64/payload/usr/share/netpilot/support-hub.json" 2>/dev/null | grep -q '"url": "https://support.example.com"' && ok 'hub preset built in on request' || bad 'hub preset missing'
+SUPPORT_HUB_URL='http://x;reboot' SUPPORT_HUB_TOKEN=abcdefghijklmnopqrstuvwxyz012345 sh tools/build-release.sh x86-64 >/dev/null 2>&1 && bad 'bad hub URL accepted' || ok 'bad hub URL refused'
 
 dd if=/dev/zero of="$W/disk.img" bs=1M count=8 status=none
 sh tools/ovf/build-ovf.sh --image "$W/disk.img" >/dev/null || bad 'build-ovf.sh failed'

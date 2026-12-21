@@ -64,11 +64,12 @@
 | سرویس | START | کار |
 |---|---|---|
 | `netpilot-boot-guard` | 18 | پیش از بالا آمدن شبکه، اگر حالت ذخیره‌شده VPN باشد `blocked` را اعمال می‌کند |
-| `netpilot-support-guard` | 18 | در هر boot دسترسی پشتیبانی Tailscale را لغو می‌کند |
+| `netpilot-support-guard` | 18 | در هر boot دسترسی پشتیبانی Tailscale و حساب ورود موقت پشتیبانی را پاک می‌کند |
+| `netpilot-support-tunnel` | — | فعال نمی‌شود؛ فقط در طول یک جلسه پشتیبانی تونل dropbear به سرور پشتیبانی را نگه می‌دارد ([remote-support.md](remote-support.md)) |
 | `netpilot-xray` / `netpilot-proxy` / `netpilot-openvpn` / `netpilot-awg` | 93–94 | موتورهای VPN (فقط وقتی پروفایل آن نوع فعال باشد) |
 | `netpilot-lan-guard` | 94 | تایمر ۳۰۰ ثانیه‌ای بازگشت تغییر IP شبکه داخلی |
 | `netpilot` | 95 | حالت ذخیره‌شده را پس از boot اعمال می‌کند. در توقف، حالت `blocked` اعمال می‌شود |
-| `netpilot-controller` | 96 | هر ۱۰ ثانیه: نگهداری Bypass، وضعیت Tailscale، انقضای پشتیبانی، حسابداری ترافیک، تعمیر مسیر تونل و آزمون سلامت |
+| `netpilot-controller` | 96 | هر ۱۰ ثانیه: نگهداری Bypass، وضعیت Tailscale، انقضای پشتیبانی (Tailscale و جلسه کد دستگاه)، حسابداری ترافیک، تعمیر مسیر تونل و آزمون سلامت |
 | `netpilot-failover` | 96 | پایش و جابه‌جایی پروفایل‌ها |
 | `netpilot-whw01-led` | — | فقط WHW01: رنگ چراغ وضعیت |
 

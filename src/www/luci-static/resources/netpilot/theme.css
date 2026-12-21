@@ -326,3 +326,33 @@
 #np-root .np-empty-ico{font-size:40px}
 #np-root .np-empty strong{color:var(--ink);font-size:16px}
 @media(max-width:710px){#np-root .np-radio-grid{grid-template-columns:1fr}#np-root .np-enc{grid-template-columns:1fr}}
+
+/* Remote support (0.15): device code + one-time PIN. */
+#np-root .np-sup-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:18px;align-items:start}
+#np-root .np-sup-hero{border-radius:28px;padding:26px;color:#fff;display:flex;flex-direction:column;gap:16px;background:linear-gradient(160deg,#4f46e5,#7c3aed);box-shadow:0 24px 50px #6366f140}
+#np-root .np-sup-hero.live{background:linear-gradient(160deg,#4338ca,#6d28d9 60%,#9333ea)}
+#np-root .np-sup-code{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#ffffff1f;border-radius:20px;padding:14px 18px}
+#np-root .np-sup-code small,#np-root .np-sup-pin small,#np-root .np-sup-dur small{display:block;width:100%;font-size:12px;opacity:.8}
+#np-root .np-sup-code strong{font:800 30px/1.2 ui-monospace,Consolas,monospace;letter-spacing:.06em;flex:1}
+#np-root .np-sup-copy,#np-root .np-sup-light{background:#ffffff26!important;color:#fff!important;border:0!important;border-radius:12px!important}
+#np-root .np-sup-pin{text-align:center;background:#fff;color:#312e81;border-radius:22px;padding:16px}
+#np-root .np-sup-pin small{color:#6b7280;opacity:1}
+#np-root .np-sup-pin strong{display:block;font:800 46px/1.15 ui-monospace,Consolas,monospace;letter-spacing:.12em}
+#np-root .np-sup-status{display:flex;gap:10px;align-items:center;font-weight:700}
+#np-root .np-sup-status i{width:10px;height:10px;border-radius:50%;flex:none;background:#fbbf24;box-shadow:0 0 0 4px #fbbf2433}
+#np-root .np-sup-status.good i{background:#4ade80;box-shadow:0 0 0 4px #4ade8040}
+#np-root .np-sup-status.bad i{background:#f87171;box-shadow:0 0 0 4px #f8717140}
+#np-root .np-sup-meta{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;opacity:.9}
+#np-root .np-sup-actions{display:flex;gap:10px;flex-wrap:wrap}
+#np-root .np-sup-stop{background:#fff!important;color:#be123c!important;border:0!important;font-weight:800;border-radius:14px!important}
+#np-root .np-sup-steps{margin:0;padding-inline-start:20px;display:grid;gap:4px;font-size:14px;opacity:.95}
+#np-root .np-sup-dur .np-chip{background:#ffffff1f;color:#fff;border-color:transparent}
+#np-root .np-sup-dur .np-chip.on{background:#fff;color:#4338ca}
+#np-root .np-sup-check{display:flex;gap:10px;align-items:flex-start;cursor:pointer;background:#ffffff14;border-radius:16px;padding:12px 14px}
+#np-root .np-sup-check input{width:18px;height:18px;margin-top:3px;accent-color:#fff}
+#np-root .np-sup-check small{display:block;opacity:.8;font-size:12px}
+#np-root .np-sup-go{background:#fff!important;color:#4338ca!important;border:0!important;font-weight:800;padding:14px!important;border-radius:16px!important;font-size:16px}
+#np-root .np-sup-safe h3{margin:0 0 10px;font-size:16px}
+#np-root .np-sup-safe ul{margin:0;padding:0;list-style:none;display:grid;gap:12px;font-size:14px;line-height:1.8}
+#np-root .np-sup-safe li{padding-inline-start:14px;border-inline-start:3px solid #c7d2fe}
+@media (max-width:900px){#np-root .np-sup-grid{grid-template-columns:1fr}#np-root .np-sup-code strong{font-size:24px}#np-root .np-sup-pin strong{font-size:38px}}

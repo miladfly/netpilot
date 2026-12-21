@@ -24,7 +24,7 @@ const next={};
 for (const [name,params] of Object.entries({status:[],profiles:[],public_ips:[],openvpn_import:['name','content'],openvpn_delete:['name']}))
  next[name]=rpc.declare({object:'netpilot_next',method:name,params});
 const manager={};
-for(const [name,params] of Object.entries({state:[],subscription_add:['name','url'],subscription_refresh:['id'],subscription_delete:['id'],subscription_test:['id','connect','timeout'],link_import:['name','link'],server_peer_delete:['id'],device_route:['ip','route','mac'],profile_rename:['id','name'],bypass_save:['payload'],bypass_country:['country'],bypass_engine:[],system_status:[],system_log:[],profile_save:['name','mode','payload'],profile_connect:['id'],profile_delete:['id'],profile_failover:['enabled','primary','backup','failures','interval','timeout','recovery','return_mode','probe_method','probe_target'],diagnostic:['route','method','host'],install:['engine'],openvpn:['name','username','password'],native:['kind','server','username','password','certificate'],awg:['content'],output:['device','ip'],failover:['enabled','primary','backup'],support:['action','admin','duration'],limits:['ip','mac','rate','quota']}))manager[name]=rpc.declare({object:'netpilot_control',method:name,params});
+for(const [name,params] of Object.entries({state:[],subscription_add:['name','url'],subscription_refresh:['id'],subscription_delete:['id'],subscription_test:['id','connect','timeout'],link_import:['name','link'],server_peer_delete:['id'],device_route:['ip','route','mac'],profile_rename:['id','name'],bypass_save:['payload'],bypass_country:['country'],bypass_engine:[],system_status:[],system_log:[],profile_save:['name','mode','payload'],profile_connect:['id'],profile_delete:['id'],profile_failover:['enabled','primary','backup','failures','interval','timeout','recovery','return_mode','probe_method','probe_target'],diagnostic:['route','method','host'],install:['engine'],openvpn:['name','username','password'],native:['kind','server','username','password','certificate'],awg:['content'],output:['device','ip'],failover:['enabled','primary','backup'],support:['action','admin','duration'],support_hub:['action','duration','autologin','url','token'],limits:['ip','mac','rate','quota']}))manager[name]=rpc.declare({object:'netpilot_control',method:name,params});
 const setup={};
 for(const [name,params] of Object.entries({state:[],apply:['lan_ip','lan_mask','wan_proto','wan_ip','wan_mask','wan_gateway','wan_dns','pppoe_username','pppoe_password','hostname','timezone','password'],confirm:[],dns:['protect','servers'],backup:[],restore:['data'],health:[]}))setup[name]=rpc.declare({object:'netpilot_setup',method:name,params});
 let setupState={},healthResult=null,healthBusy=false,wizardStep=0;
@@ -144,6 +144,7 @@ async function refresh(render=false) {
   previous={now,device:stats.device,rx:Number(stats.rx)||0,tx:Number(stats.tx)||0};
   if(current==='vpn'&&(backgroundWasBusy||controlState.subscriptions?.test?.status==='running'||(controlState.subscriptions?.groups||[]).some(g=>['queued','loading'].includes(g.status))))render=true;
   if(current==='system'){try{systemState=await manager.system_status();}catch(e){}}
+  if(current==='remote'&&hubState?.active&&Date.now()-hubPolled>10000)loadHub('status');
   if(render||((current==='dashboard'||current==='devices'||current==='system')&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName)))draw();else paintStatus();
  }catch(e){if(render)info('خواندن وضعیت روتر ناموفق بود: '+e.message,true);}
 }
@@ -161,6 +162,7 @@ function go(page){
  if(page==='system')loadSystem();
  if(page==='setup'||page==='security')loadSetup();
  if(page==='health'&&!healthResult)runHealth();
+ if(page==='remote')loadHub(hubState?.active?'status':'info');
 }
 async function loadSetup(){try{const r=await setup.state();if(r?.ok){setupState=r;draw();}}catch(e){}}
 async function runHealth(){
@@ -749,20 +751,74 @@ function vpnserver(){
  ])]);
 }
 function downloadText(name,text){const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-function remote(){
+let hubState=null,hubBusy=false,hubPolled=0,hubDuration=3600,hubAuto=true;
+async function loadHub(kind='info'){
+ if(hubBusy)return;hubBusy=true;hubPolled=Date.now();
+ try{const r=await manager.support_hub(kind,0,false,'','');if(r?.ok)hubState=r;if(r?.message&&kind==='status')info(r.message);}
+ catch(e){}finally{hubBusy=false;if(current==='remote'&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName))draw();}
+}
+function hubAction(action,args=[0,false,'',''],done){return execute(manager.support_hub,[action,...args],r=>{if(r.device_id)hubState=r;hubPolled=0;if(done)done(r);});}
+function copyCode(text){
+ try{navigator.clipboard.writeText(text).then(()=>info('کد دستگاه کپی شد.'),()=>info(text));}catch(e){info(text);}
+}
+function splitPin(pin){return String(pin||'').replace(/^(\d{3})(\d{3})$/,'$1 $2');}
+function supportSession(h){
+ const left=Math.max(0,h.expires-Date.now()/1000),hub=h.hub||{},viewers=hub.viewers||[];
+ const state=hub.locked?['bad','PIN چند بار اشتباه وارد شد و جلسه قفل شد؛ برای ادامه PIN جدید بساز.']:
+  viewers.length?['good','پشتیبان «'+viewers.map(v=>v.user).join('، ')+'» الان در پنل این روتر است.']:
+  hub.tunnel?['good','به سرور پشتیبانی وصل است؛ منتظر ورود پشتیبان.']:
+  h.hub_error?['bad',h.hub_error]:['wait','در حال اتصال به سرور پشتیبانی…'];
+ return [
+  node('div','np-sup-pin',[node('small','','PIN یک‌بارمصرف'),el('strong',{dir:'ltr'},splitPin(h.pin))]),
+  node('div','np-sup-status '+state[0],[node('i','',null),node('span','',state[1])]),
+  node('div','np-sup-meta',[node('span','','⏱ '+(left>=3600?Math.floor(left/3600).toLocaleString('fa-IR')+' ساعت و ':'')+Math.max(1,Math.ceil((left%3600)/60)).toLocaleString('fa-IR')+' دقیقه مانده'),
+   node('span','',h.autologin?'🔓 ورود بدون رمز روتر':'🔒 پشتیبان رمز روتر را لازم دارد')]),
+  node('div','np-sup-actions',[button('پایان جلسه',()=>hubAction('stop'),'np-sup-stop'),
+   button('PIN جدید',()=>hubAction('start',[Math.max(300,Math.round(h.expires-h.started)),h.autologin,'','']),'np-sup-light')])
+ ];
+}
+function supportStart(h){
+ const durations=[[1800,'۳۰ دقیقه'],[3600,'۱ ساعت'],[10800,'۳ ساعت'],[28800,'۸ ساعت']];
+ return [
+  node('ol','np-sup-steps',[node('li','','«شروع جلسه» را بزن.'),node('li','','کد دستگاه و PIN را برای پشتیبان بخوان.'),node('li','','کار که تمام شد جلسه را ببند؛ با پایان زمان یا راه‌اندازی دوباره روتر هم خودش بسته می‌شود.')]),
+  node('div','np-sup-dur',[node('small','','مدت جلسه'),node('div','np-chips',durations.map(([s,l])=>button(l,()=>{hubDuration=s;draw();},'np-chip'+(hubDuration===s?' on':''))))]),
+  el('label',{'class':'np-sup-check'},[el('input',{type:'checkbox',checked:hubAuto,change:e=>{hubAuto=e.target.checked;}}),node('span','',[node('b','','پشتیبان بدون رمز روتر وارد شود'),node('small','','فقط برای همین جلسه و فقط تا وقتی جلسه باز است')])]),
+  button(h.configured?'شروع جلسه پشتیبانی':'اول سرور پشتیبانی را تنظیم کن',()=>h.configured?hubAction('start',[hubDuration,hubAuto,'','']):document.getElementById('np-sup-server')?.setAttribute('open',''),'np-sup-go')
+ ];
+}
+function supportServer(h){
+ return el('details',{'class':'np-panel np-more',id:'np-sup-server',open:!h.configured},[el('summary',{},'سرور پشتیبانی'+(h.configured?' · '+h.hub_url.replace(/^https?:\/\//,''):' · تنظیم نشده')),
+  h.hub_preset?hint('این نسخه از پیش به سرور پشتیبانی '+h.hub_url+' وصل است. فقط اگر سرور دیگری داری اینجا عوضش کن.'):hint('سرور پشتیبانی را خودت یک بار راه می‌اندازی (راهنما: docs/remote-support.md). نصب‌کننده سرور آدرس و «کد ثبت» را نشان می‌دهد.'),
+  node('div','np-form-grid',[field('آدرس سرور','sup-url','https://support.example.com','url',h.hub_preset?'':h.hub_url||''),field('کد ثبت (enrol token)','sup-token','از خروجی نصب سرور','password','')]),
+  node('div','np-actions',[button('ذخیره سرور',()=>{const u=value('sup-url'),t=value('sup-token');if(!u||!t){info('آدرس و کد ثبت هر دو لازم است.',true);return;}hubAction('configure',[0,false,u,t]);},'np-primary'),
+   h.configured&&!h.hub_preset?button('حذف تنظیم',()=>hubAction('configure',[0,false,'','']),'np-outline-danger'):null])]);
+}
+function legacySupport(){
  const support=controlState.support||{},ip=diagnostics.tailscale_ip||'',active=support.expires>Date.now()/1000;
- return node('div','np-page',[heading('پشتیبانی از راه دور','Tailscale برای مدیریت؛ مستقل از VPN کاربران'),
- node('div','np-grid-three',[metric('Tailscale',diagnostics.tailscale_installed?'نصب‌شده':'نصب نیست',support.backend||'حساب هنوز متصل نیست','info','⌁'),metric('IP مدیریتی',ip||'دریافت نشده','آدرس خصوصی دستگاه در Tailscale','neutral','◎'),metric('مجوز پشتیبانی',active?'فعال — '+Math.max(1,Math.ceil((support.expires-Date.now()/1000)/60)).toLocaleString('fa-IR')+' دقیقه مانده':'بسته',active?'تا '+new Date(support.expires*1000).toLocaleString('fa-IR'):'مشتری باید دسترسی را فعال کند',active?'success':'info','◷')]),
- card('۱. اتصال دستگاه به حساب','روی رایانه پشتیبان هم Tailscale نصب و همان حساب یا حساب مجاز مشترک را استفاده کن',[
- !diagnostics.tailscale_installed?button('نصب Tailscale',()=>execute(manager.install,['tailscale']),'np-primary'):null,
- button('دریافت لینک ورود Tailscale',()=>execute(manager.support,['login','',3600],()=>setTimeout(()=>{lastDiag=0;refresh(true);},3000)),'np-primary'),
- support.login_url?el('a',{href:support.login_url,target:'_blank',rel:'noopener noreferrer','class':'np-button np-light'},'بازکردن لینک تأیید دستگاه'):null,
- button('تازه‌سازی وضعیت',()=>{lastDiag=0;refresh(true);},'np-light')]),
- card('۲. اجازه زمان‌دار مشتری','دسترسی فقط به SSH و پنل، فقط از IP پشتیبان مجاز',[
- field('IP رایانه پشتیبان در Tailscale','support-admin','100.x.y.z','text',support.admin||''),select('مدت دسترسی','support-duration',[['900','۱۵ دقیقه'],['3600','یک ساعت'],['14400','چهار ساعت']],'3600'),
- button('اجازه پشتیبانی',()=>execute(manager.support,['enable',value('support-admin'),Number(value('support-duration'))]),'np-primary'),button('لغو فوری دسترسی',()=>execute(manager.support,['disable','',3600]),'np-outline-danger'),
- ip?node('div','np-code','پنل: http://'+ip+'/cgi-bin/luci/admin/netpilot  |  SSH: ssh root@'+ip):null,
- hint('هنگام اتصال از راه دور رمز مدیریتی همین دستگاه را وارد کن. پورت WAN باز نمی‌شود، subnet داخلی مشتری تبلیغ نمی‌شود و پس از پایان زمان یا reboot مجوز لغو می‌شود. در Tailnet نیز ACL را به پشتیبان‌های مجاز محدود کن.')])]);
+ return el('details',{'class':'np-panel np-more'},[el('summary',{},'روش قدیمی: Tailscale'+(active?' · دسترسی باز است':'')),
+  hint('فقط اگر پشتیبان شما هنوز از Tailscale استفاده می‌کند. روش اصلی همین کد دستگاه و PIN است.'),
+  node('div','np-actions',[!diagnostics.tailscale_installed?button('نصب Tailscale',()=>execute(manager.install,['tailscale']),'np-light'):null,
+   button('دریافت لینک ورود Tailscale',()=>execute(manager.support,['login','',3600],()=>setTimeout(()=>{lastDiag=0;refresh(true);},3000)),'np-light'),
+   support.login_url?el('a',{href:support.login_url,target:'_blank',rel:'noopener noreferrer','class':'np-button np-light'},'باز کردن لینک تأیید'):null]),
+  node('div','np-form-grid',[field('IP رایانه پشتیبان در Tailscale','support-admin','100.x.y.z','text',support.admin||''),select('مدت دسترسی','support-duration',[['900','۱۵ دقیقه'],['3600','یک ساعت'],['14400','چهار ساعت']],'3600')]),
+  node('div','np-actions',[button('اجازه پشتیبانی',()=>execute(manager.support,['enable',value('support-admin'),Number(value('support-duration'))]),'np-light'),active?button('لغو فوری دسترسی',()=>execute(manager.support,['disable','',3600]),'np-outline-danger'):null]),
+  ip?node('div','np-code','پنل: http://'+ip+'/cgi-bin/luci/admin/netpilot'):null]);
+}
+function remote(){
+ const h=hubState;
+ if(!h){if(!hubBusy)loadHub();return node('div','np-page',[heading('پشتیبانی از راه دور','در حال خواندن…'),hint('در حال خواندن وضعیت پشتیبانی…')]);}
+ const active=h.active&&h.expires>Date.now()/1000;
+ return node('div','np-page',[heading('پشتیبانی از راه دور','پشتیبان با کد دستگاه و یک PIN وارد پنل می‌شود؛ هیچ پورتی روی اینترنت باز نمی‌شود'),
+  node('div','np-sup-grid',[
+   node('div','np-sup-hero'+(active?' live':''),[
+    node('div','np-sup-code',[node('small','','کد این دستگاه'),el('strong',{dir:'ltr'},h.device_id),button('کپی',()=>copyCode(h.device_id),'np-sup-copy')]),
+    ...(active?supportSession(h):supportStart(h))]),
+   node('div','np-panel np-sup-safe',[node('h3','','چرا امن است'),node('ul','',[
+    node('li','',[node('b','','بدون پورت باز: '),'روتر خودش به سرور پشتیبانی وصل می‌شود؛ از اینترنت چیزی به روتر باز نمی‌شود.']),
+    node('li','',[node('b','','PIN یک‌بارمصرف: '),'هر جلسه PIN تازه دارد و بعد از ۵ بار PIN اشتباه قفل می‌شود.']),
+    node('li','',[node('b','','اختیار دست شماست: '),'هر لحظه «پایان جلسه» را بزنید پشتیبان همان لحظه بیرون می‌افتد.']),
+    node('li','',[node('b','','همه‌چیز ثبت می‌شود: '),'می‌بینید چه کسی وصل است و سرور هر ورود را با نام پشتیبان ثبت می‌کند.'])])])]),
+  supportServer(h),legacySupport()]);
 }
 function security(){return node('div','np-page',[heading('امنیت و DNS','نتایج واقعی سیستم؛ وضعیت «بدون نشت» فقط بعد از آزمون مستقل'),
  node('div','np-grid-four',[
@@ -984,7 +1040,7 @@ return view.extend({
   if(setupState.ok&&!setupState.setup_done)current='setup';
   try{theme=localStorage.getItem('netpilot-theme')||'light';if(localStorage.getItem('netpilot-font-schema')!=='0130'){localStorage.setItem('netpilot-font','iransans');localStorage.setItem('netpilot-font-schema','0130');}fontPreference=localStorage.getItem('netpilot-font')||'iransans';fontSizePreference=localStorage.getItem('netpilot-font-size')||'normal';}catch(e){}
   let fonts=document.createElement('link');fonts.rel='stylesheet';fonts.href=L.resource('netpilot/fonts.css')+'?v=0130';document.head.appendChild(fonts);
-  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0150';document.head.appendChild(link);}
+  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0151';document.head.appendChild(link);}
   let root=el('div',{id:'np-root',dir:'rtl','class':'np-shell light'},[]);
   requestAnimationFrame(draw);
   // No polling while the tab is hidden: each status call starts several processes on the router.

@@ -288,6 +288,17 @@ function support(a) {
  let text=run(['/usr/libexec/netpilot/support.sh',a.action,a.admin||'', ''+(+a.duration||3600)]);
  return reply(index(text,'OK:')==0,text||'عملیات ناموفق؛ وضعیت Tailscale را بررسی کنید.');
 }
+function supportHub(a) {
+ let act=a.action||'info';
+ if(index(['info','status','start','stop','configure'],act)<0)return reply(false,'عملیات نامعتبر');
+ let args=['/usr/bin/ucode','/usr/libexec/netpilot/support-hub.uc',act];
+ if(act=='start'){if(+a.duration<300||+a.duration>86400)return reply(false,'مدت جلسه باید بین ۵ دقیقه تا ۲۴ ساعت باشد.');push(args,''+(+a.duration),a.autologin?'1':'0');}
+ if(act=='configure'){if(!valid(a.url||'',/^(https:\/\/[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?\/?)?$/,300)||!valid(a.token||'',/^[A-Za-z0-9_-]{0,128}$/,128))return reply(false,'آدرس یا کد ثبت نامعتبر است.');push(args,a.url||'',a.token||'');}
+ let r;try{r=json(run(args));}catch(e){return reply(false,'پاسخ نامعتبر از ماژول پشتیبانی');}
+ if(type(r)!='object')return reply(false,'پاسخ نامعتبر از ماژول پشتیبانی');
+ if(r.ok&&!r.message)r.message=act=='start'?'جلسه پشتیبانی شروع شد.':act=='stop'?'جلسه پشتیبانی بسته شد.':act=='configure'?'سرور پشتیبانی ذخیره شد.':'';
+ return r;
+}
 function deviceRoute(a) {
  if(!ip(a.ip)||index(['auto','direct','vpn'],a.route)<0||!valid(a.mac,/^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/,17))return reply(false,'IP، MAC یا مسیر نامعتبر');
  let c=uci.cursor(),inside=false;
@@ -338,5 +349,6 @@ return {netpilot_control:{
  output:{args:{device:'',ip:''},call:req=>output(req.args)},
  failover:{args:{enabled:false,primary:'wireguard',backup:'proxy'},call:req=>failover(req.args)},
  support:{args:{action:'',admin:'',duration:3600},call:req=>support(req.args)},
+ support_hub:{args:{action:'',duration:3600,autologin:false,url:'',token:''},call:req=>supportHub(req.args)},
  limits:{args:{ip:'',mac:'',rate:0,quota:0},call:req=>limits(req.args)}
 }};

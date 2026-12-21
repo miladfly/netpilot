@@ -8,6 +8,7 @@ targets/<target>/     target.conf و فایل‌های مخصوص هر دستگ�
 installer/            install.sh و rollback.sh که داخل بسته قرار می‌گیرند
 tools/build-release.sh   ساخت dist/netpilot-<version>-<target>.tar.gz
 tools/ovf/            ساخت فایل OVA برای VMware
+hub/                  سرور پشتیبانی از راه دور (روی سرور شما، نه روتر)؛ docs/remote-support.md
 tests/                تست‌هایی که بدون روتر اجرا می‌شوند
 engines/<arch>/       باینری‌های موتور (در Git نیستند)
 VERSION               نسخه
@@ -63,7 +64,8 @@ sudo sh tests/run-all.sh
 | JavaScript و JSON | `node --check` و `jq` |
 | `apply-mode.test.sh` | اجرای `apply-mode.sh` با شبیه‌ساز `uci`، `ip` و `ifstatus`، و بررسی قوانین تولیدشده با `nft -c` واقعی: پوشش شبکه مهمان، علامت‌گذاری DNS، بازگرداندن DNS و offloading، حالت مسدود، رد حالت نامعتبر |
 | `setup-module.test.sh` | ماژول `netpilot_setup` با ماژول‌های جایگزین uci/ubus (`tests/ucode-stubs/`): اعتبارسنجی ورودی، پشتیبان‌گیری، و رد آرشیو آلوده (لینک، `..`، مسیر بیرونی) |
-| `build.test.sh` | ساخت هر دو بسته، تطبیق manifest و هش، نبود کلید خصوصی، و ساخت OVF از دیسک آزمایشی |
+| `build.test.sh` | ساخت هر دو بسته، تطبیق manifest و هش، نبود کلید خصوصی، بسته سرور پشتیبانی و پیش‌تنظیم آن، و ساخت OVF از دیسک آزمایشی |
+| `support-hub.test.sh` | پشتیبانی از راه دور سرتاسری: sshd واقعی با همان تنظیم `hub/install.sh`، سرور `hub/netpilot-hub.py`، ماژول `support-hub.uc` روتر و تونل dropbear، و یک پنل آزمایشی. ورود پشتیبان، PIN اشتباه و درست، بلیت یک‌بارمصرف، تزریق نشست ورود، محدودیت کلید به یک پورت، جلوگیری از جعل کد دستگاه، پایان جلسه و انقضا. به root، `sshd` و `dbclient` نیاز دارد |
 
 `nft -c` به CAP_NET_ADMIN نیاز دارد، پس با root اجرا کن.
 

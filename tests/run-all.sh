@@ -3,7 +3,8 @@
 #
 #   sh tests/run-all.sh
 #
-# Needs: busybox, shellcheck, ucode, nft, node, jq, python3, qemu-img, xmllint.
+# Needs: busybox, shellcheck, ucode, nft, node, jq, python3, qemu-img, xmllint,
+# and for the remote support test openssh-server, dropbear-bin and curl.
 # nft -c needs CAP_NET_ADMIN, so run as root (CI uses sudo).
 set -u
 cd "$(dirname "$0")/.."
@@ -11,7 +12,7 @@ FAIL=0
 step() { printf '\n== %s\n' "$1"; }
 bad() { echo "  FAIL $*"; FAIL=1; }
 
-SHELLS="$(grep -rlE '^#!/bin/sh' src installer tools targets tests | grep -v '/mock/' | LC_ALL=C sort)
+SHELLS="$(grep -rlE '^#!/bin/sh' src installer tools targets tests hub | grep -v '/mock/' | LC_ALL=C sort)
 src/etc/profile.d/netpilot-setup.sh"
 
 step 'shell syntax (busybox ash, as on OpenWrt)'
@@ -44,6 +45,12 @@ sh tests/apply-mode.test.sh || FAIL=1
 
 step 'setup module (validation, backup, restore)'
 sh tests/setup-module.test.sh || FAIL=1
+
+step 'support hub (Python syntax)'
+python3 -m py_compile hub/netpilot-hub.py && echo '  done' || bad hub/netpilot-hub.py
+
+step 'remote support end to end (sshd, dropbear tunnel, hub, router module)'
+sh tests/support-hub.test.sh || FAIL=1
 
 step 'release build'
 sh tests/build.test.sh || FAIL=1

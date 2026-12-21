@@ -122,7 +122,7 @@ while IFS= read -r path; do
  fi
  mkdir -p "$(dirname "/$path")"
  cp "payload/$path" "/$path.np-new"
- chmod 644 "/$path.np-new"
+ case "$path" in usr/share/netpilot/support-hub.json) chmod 600 "/$path.np-new";; *) chmod 644 "/$path.np-new";; esac
  mv -f "/$path.np-new" "/$path"
 done < manifest.txt
 for path in $OBSOLETE; do rm -f "/$path"; done

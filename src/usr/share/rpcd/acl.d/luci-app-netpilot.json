@@ -64,6 +64,7 @@
           "output",
           "failover",
           "support",
+          "support_hub",
           "limits",
           "profile_save",
           "profile_connect",

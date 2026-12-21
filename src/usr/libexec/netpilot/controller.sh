@@ -7,6 +7,7 @@ while :; do
   tailscale status --json >/var/run/netpilot-tailscale.json.tmp 2>/dev/null && mv /var/run/netpilot-tailscale.json.tmp /var/run/netpilot-tailscale.json
  fi
  /usr/libexec/netpilot/support.sh expire >/dev/null 2>&1
+ [ ! -s /var/run/netpilot-support/session.json ] || /usr/bin/ucode /usr/libexec/netpilot/support-hub.uc expire >/dev/null 2>&1
  /usr/libexec/netpilot/accounting.sh sync >/dev/null 2>&1
  MODE="$(uci -q get netpilot.main.proxy_mode || echo off)"
  case "$MODE" in off|blocked) :;; *)
