@@ -1235,39 +1235,73 @@ function toggle(label,id,checked,onchange,disabled=false){
  return el('label',{class:'np-toggle-row'+(disabled?' disabled':'')},[
  node('span','',label),el('input',{id,type:'checkbox',checked:!!checked,disabled,change:e=>onchange(e.target.checked)}),node('span','np-toggle-track',[]) ]);
 }
+/* Bypass (0.15): one switch and a save bar on top; services, countries and custom targets as tabs. */
+let bypassFilter='',bypassInput='';
+function bypassKey(d){return JSON.stringify([!!d.enabled,[...d.services].sort(),[...d.countries].sort(),[...d.custom].sort()]);}
+function bypassTarget(s){
+ s=String(s||'').trim().toLowerCase().replace(/^\*\./,'');
+ return cidrOk(s)||/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(s)?s:'';
+}
+function bypassAddInput(){
+ const parts=bypassInput.split(/[\s,]+/).filter(Boolean),bad=parts.filter(x=>!bypassTarget(x));
+ if(bad.length)return info('نامعتبر: '+bad.slice(0,3).join('، ')+' (دامنه مثل example.com یا IPv4/CIDR).',true);
+ const d=bypassDraft;for(const p of parts.map(bypassTarget))if(!d.custom.includes(p))d.custom.push(p);
+ if(d.custom.length>100){d.custom=d.custom.slice(0,100);info('حداکثر ۱۰۰ مقصد دلخواه.',true);}
+ bypassInput='';draw();
+}
 function bypass(){
  const b=controlState.bypass||{};
- if(!bypassDraft)bypassDraft={enabled:!!b.enabled,scope:'lan',services:[...(b.services||[])],countries:[...(b.countries||[])],custom:[...(b.custom||[])]};
- function choose(group,id,on){bypassDraft[group]=bypassDraft[group].filter(x=>x!==id);if(on)bypassDraft[group].push(id);}
- const tabs=node('div','np-segmented',[button('سرویس‌ها و سایت‌ها',()=>{bypassTab='services';draw();},bypassTab==='services'?'np-primary':'np-light'),button('کشورها',()=>{bypassTab='countries';draw();},bypassTab==='countries'?'np-primary':'np-light')]);
+ const saved={enabled:!!b.enabled,scope:'lan',services:[...(b.services||[])],countries:[...(b.countries||[])],custom:[...(b.custom||[])]};
+ if(!bypassDraft)bypassDraft=JSON.parse(JSON.stringify(saved));
+ const d=bypassDraft,dirty=bypassKey(d)!==bypassKey(saved);
+ const toggleIn=(group,id)=>{const i=d[group].indexOf(id);if(i<0)d[group].push(id);else d[group].splice(i,1);draw();};
+ const services=(b.catalog||[]).filter(x=>!bypassFilter||(x.name+' '+x.id).toLowerCase().includes(bypassFilter.toLowerCase()));
+ const countries=b.country_catalog||[];
+ const needsDns=!b.dns_ready&&(d.services.length>0||d.custom.some(x=>!cidrOk(x)));
+ const summary=[d.services.length?faNum(d.services.length)+' سرویس':'',d.countries.length?faNum(d.countries.length)+' کشور':'',d.custom.length?faNum(d.custom.length)+' مقصد دلخواه':''].filter(Boolean).join('، ')||'هنوز چیزی انتخاب نشده';
+ const tab=(id,label,n)=>el('button',{type:'button','class':'np-seg-item'+(bypassTab===id?' on':''),click:()=>{bypassTab=id;draw();}},[label,n?node('span','np-byp-n',faNum(n)):null]);
  return node('div','np-page',[
- heading('Bypass و استثناهای VPN','مقصدهای انتخابی از اینترنت اصلی WAN خارج می‌شوند',button('↻ تازه‌سازی وضعیت',()=>refresh(true),'np-light')),
- hint('دامنه اثر: فقط LAN. پورت اختصاصی WAN فایروال همچنان همه مقصدها را از VPN می‌فرستد. Bypass فیلترینگ اینترنت اصلی را برطرف نمی‌کند.'),
- card('فعال‌بودن استثناها','اعمال سرویس، کشور و مقصد سفارشی در کنار هم',[
- toggle('Bypass فعال باشد','bypass-enabled',bypassDraft.enabled,on=>{bypassDraft.enabled=on;}),
- node('div','np-inline',[node('span','np-pill',b.enabled?'تنظیم ذخیره‌شده: فعال':'تنظیم ذخیره‌شده: خاموش'),node('span','np-pill','DNS nftset: '+(b.dns_ready?'آماده':'نیازمند آماده‌سازی')),node('span','np-pill','رنج اعمال‌شده: '+(b.applied?.prefixes||0))]),
- !b.dns_ready?node('div','',[hint('برای Bypass سرویس و دامنه، موتور DNS کامل لازم است. آماده‌سازی از بسته‌های رسمیِ همراه ارتقا انجام می‌شود و تنظیم DHCP حفظ می‌شود.','warn'),button('آماده‌سازی DNS برای Bypass',()=>execute(manager.bypass_engine,[],()=>setTimeout(()=>refresh(true),4000)),'np-primary')]):null
- ]),
- tabs,
- bypassTab==='services'?card('سرویس‌های آماده','دامنه‌ها و زیردامنه‌های سرویس؛ Telegram علاوه بر دامنه، رنج‌های IP شناخته‌شده هم دارد',[
- node('div','np-service-grid',(b.catalog||[]).map(item=>node('article','np-service-tile',[
- node('div','np-service-heading',[node('span','np-service-icon',item.icon||'↪'),node('strong','',item.name)]),
- toggle('اتصال مستقیم','svc-'+item.id,bypassDraft.services.includes(item.id),on=>choose('services',item.id,on))
- ]))),
- hint('تشخیص دامنه با DNS همین روتر انجام می‌شود؛ DNS خصوصی/DoH آن را دور می‌زند. IPهای مشترک CDN ممکن است روی سرویس‌های دیگر هم اثر بگذارند. پس از تغییر قانون، اتصال سرویس را دوباره باز کنید.')
- ]):card('کشورها','رنج‌های عمومی IPv4 کشور؛ ابتدا دریافت، سپس انتخاب و ذخیره',[
- node('div','np-service-grid',(b.country_catalog||[]).map(item=>node('article','np-service-tile',[
- node('div','np-service-heading',[node('span','np-country-flag',item.flag),node('strong','',item.name)]),
- toggle(item.ready?item.prefixes+' رنج آماده':'هنوز دریافت نشده','cc-'+item.id,bypassDraft.countries.includes(item.id),on=>choose('countries',item.id,on),!item.ready),
- button(item.ready?'به‌روزرسانی فهرست':'دریافت فهرست',()=>execute(manager.bypass_country,[item.id],()=>setTimeout(()=>refresh(true),4000)),'np-small np-light')
- ]))),hint('انتخاب کشور فقط به مکان ثبت IP مربوط است؛ زبان سایت، ملیت کاربر و مکان واقعی CDN را تضمین نمی‌کند.')
- ]),
- card('مقصد سفارشی','هر دامنه، IPv4 یا CIDR در یک خط؛ *.example.com و example.com شامل زیردامنه‌ها هستند',[
- el('textarea',{id:'bypass-custom',rows:4,class:'np-custom-targets',placeholder:'example.com\n1.1.1.1\n203.0.113.0/24',input:e=>{bypassDraft.custom=e.target.value.split(/[\s,]+/).filter(Boolean);}},bypassDraft.custom.join('\n')),
- button('ذخیره و اعمال Bypass',()=>{const field=$('bypass-custom');if(field)bypassDraft.custom=field.value.split(/[\s,]+/).filter(Boolean);execute(manager.bypass_save,[JSON.stringify(bypassDraft)],()=>{bypassDraft=null;});},'np-primary')
- ]),
- b.download_log?card('گزارش دریافت کشور','نتیجه آخرین درخواست',[node('pre','np-code',b.download_log)]):null,
- b.install_log?card('گزارش آماده‌سازی DNS','نتیجه نصب موتور nftset',[node('pre','np-code',b.install_log)]):null
+  heading('Bypass و استثناها','سرویس‌ها و سایت‌هایی که بدون VPN و مستقیم باز می‌شوند',button('↻ تازه‌سازی',()=>refresh(true),'np-light')),
+  node('section','np-byp-hero'+(d.enabled?' on':''),[
+   node('div','np-byp-hero-main',[node('span','np-byp-hero-ico','↪'),node('div','',[node('strong','',d.enabled?'Bypass روشن است':'Bypass خاموش است'),node('p','',d.enabled?summary+' بدون VPN باز می‌شوند.':'همه ترافیک طبق مسیریابی هوشمند می‌رود؛ انتخاب‌ها ذخیره می‌مانند.')])]),
+   el('label',{'class':'np-byp-switch'},[el('input',{type:'checkbox',checked:d.enabled,change:e=>{d.enabled=e.target.checked;draw();}}),node('span','','')]),
+   node('div','np-byp-meta',[node('span','',(b.enabled?'ذخیره‌شده: روشن':'ذخیره‌شده: خاموش')),node('span','','رنج اعمال‌شده: '+faNum(b.applied?.prefixes||0)),node('span','',b.dns_ready?'موتور DNS: آماده':'موتور DNS: نصب نشده')])
+  ]),
+  dirty?node('div','np-byp-savebar',[node('span','','تغییرات ذخیره نشده‌اند.'),
+   button('انصراف',()=>{bypassDraft=null;draw();},'np-light'),
+   button('ذخیره و اعمال',()=>execute(manager.bypass_save,[JSON.stringify(d)],()=>{bypassDraft=null;}),'np-primary')]):null,
+  needsDns||(!b.dns_ready&&d.enabled)?node('section','np-set-card np-byp-dns',[
+   node('div','np-set-head',[node('span','np-set-ico','⚙'),node('div','',[node('h3','','موتور DNS لازم است'),node('p','','Bypass سرویس‌ها و دامنه‌ها به dnsmasq-full نیاز دارد. کشورها و IPها بدون آن هم کار می‌کنند. نصب از بسته‌های همراه نسخه انجام می‌شود و تنظیم DHCP حفظ می‌شود.')])]),
+   button('آماده‌سازی DNS',()=>execute(manager.bypass_engine,[],()=>setTimeout(()=>refresh(true),4000)),'np-primary')]):null,
+  node('div','np-seg np-byp-tabs',[tab('services','سرویس‌ها',d.services.length),tab('countries','کشورها',d.countries.length),tab('custom','مقصد دلخواه',d.custom.length)]),
+  bypassTab==='services'?node('section','np-set-card',[
+   node('div','np-byp-toolbar',[node('p','','روی هر سرویس بزن تا مستقیم باز شود. دامنه‌ها و زیردامنه‌هایش شامل می‌شوند.'),
+    el('input',{'class':'np-search',type:'search',placeholder:'جستجوی سرویس…',value:bypassFilter,input:e=>{bypassFilter=e.target.value;const pos=e.target.selectionStart;draw();const i=document.querySelector('.np-byp-toolbar .np-search');if(i){i.focus();i.setSelectionRange(pos,pos);}}})]),
+   node('div','np-byp-grid',services.map(x=>{const on=d.services.includes(x.id);
+    return el('button',{type:'button','class':'np-byp-tile'+(on?' on':''),'aria-pressed':on?'true':'false',click:()=>toggleIn('services',x.id)},[node('span','np-byp-ico',x.icon||'↪'),node('strong','',x.name),node('span','np-byp-check',on?'✓':'')]);})),
+   !services.length?node('div','np-wan-note','سرویسی با این نام نیست؛ در تب «مقصد دلخواه» دامنه‌اش را اضافه کن.'):null,
+   el('details',{'class':'np-set-more'},[el('summary',{},'نکته‌ها'),node('ul','np-srv-tips',[
+    node('li','','تشخیص دامنه با DNS همین روتر انجام می‌شود؛ اگر مرورگر یا گوشی DNS خصوصی (DoH) دارد، Bypass دامنه کار نمی‌کند.'),
+    node('li','','بعد از تغییر، برنامه یا سایت را یک بار ببند و دوباره باز کن.'),
+    node('li','','Bypass فیلترینگ اینترنت اصلی را دور نمی‌زند؛ فقط VPN را برای این مقصدها کنار می‌گذارد.')])])
+  ]):null,
+  bypassTab==='countries'?node('section','np-set-card',[
+   node('div','np-byp-toolbar',[node('p','','همه IPهای ثبت‌شده در آن کشور مستقیم می‌روند. اول فهرست هر کشور را دریافت کن.')]),
+   node('div','np-byp-grid',countries.map(x=>{const on=d.countries.includes(x.id);
+    return node('div','np-byp-tile np-byp-country'+(on?' on':'')+(x.ready?'':' pending'),[
+     el('button',{type:'button','class':'np-byp-hit',disabled:!x.ready,'aria-pressed':on?'true':'false',click:()=>toggleIn('countries',x.id)},[node('span','np-byp-ico',x.flag||'🏳'),node('strong','',x.name),node('small','',x.ready?faNum(x.prefixes)+' رنج':'دریافت نشده'),node('span','np-byp-check',on?'✓':'')]),
+     el('button',{type:'button','class':'np-byp-dl',click:()=>execute(manager.bypass_country,[x.id],()=>setTimeout(()=>refresh(true),4000))},x.ready?'↻ به‌روزرسانی':'⬇ دریافت فهرست')]);})),
+   node('small','np-dhcp-help','کشور ثبت IP همیشه با مکان واقعی سرور یا CDN یکی نیست.')
+  ]):null,
+  bypassTab==='custom'?node('section','np-set-card',[
+   node('div','np-byp-toolbar',[node('p','','دامنه (همه زیردامنه‌ها هم شامل می‌شوند) یا IP و رنج. حداکثر ۱۰۰ مورد.')]),
+   node('div','np-byp-add',[el('input',{'class':'np-input',dir:'ltr',placeholder:'example.com, 1.2.3.4, 203.0.113.0/24',value:bypassInput,input:e=>{bypassInput=e.target.value;},keydown:e=>{if(e.key==='Enter'){e.preventDefault();bypassInput=e.target.value;bypassAddInput();}}}),
+    button('افزودن',()=>{const i=document.querySelector('.np-byp-add input');if(i)bypassInput=i.value;bypassAddInput();},'np-primary')]),
+   d.custom.length?node('div','np-byp-chips',d.custom.map(x=>node('span','np-byp-chip',[el('bdi',{dir:'ltr'},x),el('button',{type:'button',title:'حذف',click:()=>{d.custom=d.custom.filter(y=>y!==x);draw();}},'×')]))):
+    node('div','np-wan-note','مثلاً سایت بانک یا سامانه‌ای که با VPN باز نمی‌شود را اینجا اضافه کن.')
+  ]):null,
+  b.download_log||b.install_log?el('details',{'class':'np-set-card np-set-more'},[el('summary',{},'گزارش آخرین دریافت و نصب'),
+   b.download_log?el('pre',{'class':'np-srv-conf',dir:'ltr'},b.download_log):null,b.install_log?el('pre',{'class':'np-srv-conf',dir:'ltr'},b.install_log):null]):null
  ]);
 }
 async function loadSystem(){try{const r=await manager.system_status();if(!r?.ok)throw Error(r?.message||'خطا');systemState=r;if(current==='system')draw();}catch(e){info(e.message,true);}}
@@ -1453,7 +1487,7 @@ return view.extend({
   if(setupState.ok&&!setupState.setup_done)current='setup';
   try{themePref=localStorage.getItem('netpilot-theme')||'light';if(['light','dark','auto'].indexOf(themePref)<0)themePref='light';theme=resolveTheme();try{window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(themePref==='auto'){theme=resolveTheme();draw();}});}catch(e){}if(localStorage.getItem('netpilot-font-schema')!=='0130'){localStorage.setItem('netpilot-font','iransans');localStorage.setItem('netpilot-font-schema','0130');}fontPreference=localStorage.getItem('netpilot-font')||'iransans';fontSizePreference=localStorage.getItem('netpilot-font-size')||'normal';}catch(e){}
   let fonts=document.createElement('link');fonts.rel='stylesheet';fonts.href=L.resource('netpilot/fonts.css')+'?v=0130';document.head.appendChild(fonts);
-  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0159';document.head.appendChild(link);}
+  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0160';document.head.appendChild(link);}
   let root=el('div',{id:'np-root',dir:'rtl','class':'np-shell light'},[]);
   requestAnimationFrame(draw);
   // No polling while the tab is hidden: each status call starts several processes on the router.
