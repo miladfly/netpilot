@@ -399,27 +399,113 @@ function devices(){
    node('small','np-note','«عمومی»: سایت‌های ایرانی مستقیم و بقیه از VPN. «VPN»: همه ترافیک از VPN و با قطع تونل مسدود. «مستقیم»: همیشه از WAN، حتی وقتی VPN قطع است. مصرف از زمان روشن شدن روتر شمرده می‌شود.')])
  ]);
 }
+/* DHCP and fixed IPs (0.15): a map of the LAN range, the pool settings, and reservations next to live devices. */
+let dhcpDraft=null,resForm=null,dhcpBusy=false;
+const leasePresets=[['1h','۱ ساعت'],['12h','۱۲ ساعت'],['1d','۱ روز'],['7d','۷ روز']];
+function lanPrefix(){const p=String(stats.lan_ip||'').split('.');return p.length===4?p.slice(0,3).join('.')+'.':'';}
+function macEq(a,b){return String(a||'').toLowerCase()===String(b||'').toLowerCase();}
+function freeIp(){
+ const pre=lanPrefix(),d=stats.dhcp||{},used=new Set([...(stats.reservations||[]),...(stats.leases||[]),...(stats.neighbors||[])].map(x=>x.ip));used.add(stats.lan_ip);
+ const start=Number(d.start)||100,end=start+(Number(d.limit)||150)-1;
+ for(let i=2;i<255;i++){if(i>=start&&i<=end)continue;if(!used.has(pre+i))return pre+i;}
+ return '';
+}
+function openReserve(dev){
+ const name=String(dev?.name&&dev.name!=='بدون نام'?dev.name:'').replace(/[^A-Za-z0-9_-]/g,'-').replace(/^-+|-+$/g,'').slice(0,40);
+ resForm={name,mac:dev?.mac||'',ip:dev?.ip||freeIp()};draw();
+ setTimeout(()=>{const f=document.querySelector('.np-res-form input');if(f)f.focus();},50);
+}
+function resSave(){
+ const f=resForm,pre=lanPrefix();
+ if(!/^[A-Za-z0-9_-]{1,40}$/.test(f.name))return info('نام دستگاه فقط حروف انگلیسی، عدد، - و _ (بدون فاصله).',true);
+ if(!/^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$/.test(f.mac.trim()))return info('MAC باید شبیه AA:BB:CC:DD:EE:FF باشد.',true);
+ const last=Number(f.ip.slice(pre.length));
+ if(!pre||!f.ip.startsWith(pre)||!(last>=2&&last<=254)||f.ip===stats.lan_ip)return info('IP باید در شبکه '+pre+'x باشد (۲ تا ۲۵۴) و با IP روتر یکی نباشد.',true);
+ const clash=(stats.reservations||[]).find(r=>r.ip===f.ip&&!macEq(r.mac,f.mac));
+ if(clash)return info('این IP قبلاً برای «'+clash.name+'» رزرو شده است.',true);
+ execute(plus.reserve,[f.mac.trim(),f.ip,f.name],()=>{resForm=null;selectedDevice=null;});
+}
+function dhcpMap(start,end,res,leases){
+ const pre=lanPrefix(),router=Number(String(stats.lan_ip||'').split('.')[3])||1,pct=n=>((n-1)/253*100).toFixed(2)+'%';
+ const tick=(n,cls,title)=>el('i',{'class':cls,style:'left:'+pct(n),title},'');
+ return node('div','np-dhcp-map',[
+  el('div',{'class':'np-dhcp-bar',dir:'ltr'},[
+   el('span',{'class':'np-dhcp-pool',style:'left:'+pct(start)+';width:calc('+pct(end)+' - '+pct(start)+' + 3px)'},''),
+   ...leases.map(l=>tick(Number(l.ip.split('.')[3]),'np-dhcp-tick lease',l.name+' · '+l.ip)),
+   ...res.map(r=>tick(Number(r.ip.split('.')[3]),'np-dhcp-tick res',r.name+' · '+r.ip)),
+   tick(router,'np-dhcp-tick router','روتر · '+stats.lan_ip)]),
+  el('div',{'class':'np-dhcp-scale',dir:'ltr'},[el('span',{style:'left:0'},pre+'1'),el('span',{style:'right:0'},pre+'254')]),
+  node('div','np-dhcp-legend',[node('span','router','روتر'),node('span','pool','بازه خودکار: '+faNum(start)+' تا '+faNum(end)),node('span','lease','دستگاه متصل'),node('span','res','IP ثابت')])
+ ]);
+}
 function dhcp(){
- let d=stats.dhcp||{},res=stats.reservations||[],selected=selectedDevice;
- return node('div','np-page',[heading('DHCP و IP ثابت','مدیریت IPهای شبکه داخلی بدون دست‌زدن به پورت WAN'),
- node('div','np-grid-two',[
- card('تنظیمات DHCP Server','LAN فعلی: '+(stats.lan_ip||'—')+' /24',[
-  node('div','np-form-grid',[field('شروع بازه (عدد آخر IP)','dh-start','100','number',String(d.start||100)),field('تعداد IP قابل تخصیص','dh-limit','150','number',String(d.limit||150)),field('مدت اجاره DHCP','dh-lease','12h','text',d.leasetime||'12h')]),
-  hint('تغییر بازه روی IP مدیریت روتر اثری ندارد. فقط شبکه‌های /24 پشتیبانی می‌شوند.'),
-  button('ذخیره DHCP',()=>execute(plus.dhcp_save,[Number(value('dh-start')),Number(value('dh-limit')),value('dh-lease')]),'np-primary')
- ]),
- card('رزرو IP ثابت','دستگاه پس از تمدید DHCP آدرس رزروشده را دریافت می‌کند',[
-  field('نام دستگاه (حروف انگلیسی)','rs-name','Laptop','text',selected?.name?.replace(/[^A-Za-z0-9_-]/g,'_')||''),
-  field('MAC Address','rs-mac','AA:BB:CC:DD:EE:FF','text',selected?.mac||''),
-  field('IP ثابت دستگاه','rs-ip','192.168.41.120','text',selected?.ip||''),
-  button('ثبت رزرو IP',()=>execute(plus.reserve,[value('rs-mac'),value('rs-ip'),value('rs-name')],()=>{selectedDevice=null;}),'np-primary')
- ])]),
- card('رزروهای فعلی','این فهرست از تنظیمات واقعی DHCP خوانده می‌شود',[
-  res.length?node('div','np-tablewrap',node('table','np-table',[
-   node('thead','',node('tr','',['نام','IP ثابت','MAC',''].map(x=>node('th','',x)))),
-   node('tbody','',res.map(r=>node('tr','',[node('td','',r.name),node('td','np-mono',r.ip),node('td','np-mono',r.mac),node('td','',button('حذف',()=>{if(confirm('رزرو IP حذف شود؟'))execute(plus.unreserve,[r.mac]);},'np-small np-outline-danger'))])))
-  ])):hint('هنوز رزرو IP ثابتی ثبت نشده است.')
- ])]);}
+ const d=stats.dhcp||{},res=stats.reservations||[],leases=stats.leases||[],online=new Set([...leases,...(stats.neighbors||[])].map(x=>String(x.mac).toLowerCase()));
+ const is24=(stats.lan_mask||'255.255.255.0')==='255.255.255.0',pre=lanPrefix();
+ if(selectedDevice&&!resForm){openReserve(selectedDevice);selectedDevice=null;}
+ if(!dhcpDraft)dhcpDraft={start:Number(d.start)||100,end:(Number(d.start)||100)+(Number(d.limit)||150)-1,lease:d.leasetime||'12h'};
+ const g=dhcpDraft,poolSize=Math.max(0,g.end-g.start+1),inPool=leases.filter(l=>{const n=Number(l.ip.split('.')[3]);return n>=g.start&&n<=g.end;}).length;
+ const unreserved=leases.filter(l=>!res.some(r=>macEq(r.mac,l.mac)));
+ const curEnd=(Number(d.start)||100)+(Number(d.limit)||150)-1,dirty=g.start!==(Number(d.start)||100)||g.end!==curEnd||g.lease!==(d.leasetime||'12h');
+ const numIn=(key,min,max)=>el('input',{'class':'np-input',type:'number',dir:'ltr',min,max,value:g[key],input:e=>{g[key]=Number(e.target.value)||0;}});
+ return node('div','np-page',[
+  heading('DHCP و IP ثابت','IP دادن خودکار به دستگاه‌ها و ثابت کردن IP دستگاه‌های مهم',button('↻ تازه‌سازی',()=>refresh(true),'np-light')),
+  d.ignore?hint('سرور DHCP روی LAN خاموش است؛ دستگاه‌های جدید IP خودکار نمی‌گیرند.','warn'):null,
+  node('section','np-set-card np-dhcp-top',[
+   node('div','np-dhcp-stats',[
+    node('div','',[node('small','','شبکه داخلی'),el('b',{dir:'ltr'},(pre||'—')+'0/24')]),
+    node('div','',[node('small','','IP روتر'),el('b',{dir:'ltr'},stats.lan_ip||'—')]),
+    node('div','',[node('small','','دستگاه‌های متصل'),node('b','',faNum(leases.length))]),
+    node('div','',[node('small','','IP ثابت'),node('b','',faNum(res.length))]),
+    node('div','',[node('small','','جای خالی در بازه'),node('b','',faNum(Math.max(0,poolSize-inPool)))])]),
+   is24?dhcpMap(g.start,g.end,res,leases):null
+  ]),
+  node('div','np-set-two',[
+   node('section','np-set-card',[
+    node('div','np-set-head',[node('span','np-set-ico','🔄'),node('div','',[node('h3','','IP خودکار (DHCP)'),node('p','','بازه‌ای که روتر از آن به دستگاه‌های جدید IP می‌دهد.')])]),
+    is24?node('div','',[
+     node('div','np-dhcp-range',[
+      node('label','np-set-field',[node('span','','از'),node('div','np-dhcp-ip',[el('em',{dir:'ltr'},pre),numIn('start',2,254)])]),
+      node('label','np-set-field',[node('span','','تا'),node('div','np-dhcp-ip',[el('em',{dir:'ltr'},pre),numIn('end',2,254)])])]),
+     node('div','np-set-label','مدت اعتبار IP'),
+     node('div','np-chips',[...leasePresets.map(([v,l])=>el('button',{type:'button','class':'np-chip'+(g.lease===v?' on':''),click:()=>{g.lease=v;draw();}},l)),
+      leasePresets.some(x=>x[0]===g.lease)?null:el('span',{'class':'np-chip on',dir:'ltr'},g.lease)]),
+     node('small','np-dhcp-help','کوتاه‌تر برای مهمان‌های زیاد؛ بلندتر برای شبکه خانگی ثابت.'),
+     node('div','np-set-actions',[
+      el('button',{type:'button','class':'np-button np-primary',disabled:dhcpBusy,click:()=>{
+       const r=Number(String(stats.lan_ip).split('.')[3]);
+       if(!(g.start>=2&&g.end<=254&&g.end>=g.start))return info('بازه باید بین ۲ و ۲۵۴ باشد و «تا» از «از» کمتر نباشد.',true);
+       if(r>=g.start&&r<=g.end)return info('IP روتر ('+stats.lan_ip+') نباید داخل بازه باشد.',true);
+       execute(plus.dhcp_save,[g.start,g.end-g.start+1,g.lease],()=>{dhcpDraft=null;});}},'ذخیره'),
+      dirty?button('انصراف',()=>{dhcpDraft=null;draw();},'np-light'):null])
+    ]):hint('شبکه داخلی /24 نیست؛ بازه DHCP را از LuCI پیشرفته تنظیم کن.','warn')
+   ]),
+   node('section','np-set-card',[
+    node('div','np-set-head',[node('span','np-set-ico','📌'),node('div','',[node('h3','','ثابت کردن IP'),node('p','','دستگاهی که IP ثابت دارد همیشه همان آدرس را می‌گیرد؛ برای پرینتر، NAS، دوربین و پورت‌فوروارد.')])]),
+    resForm?node('div','np-res-form',[
+     unreserved.length?node('label','np-set-field',[node('span','','انتخاب از دستگاه‌های متصل'),el('select',{'class':'np-input',change:e=>{const x=leases.find(l=>l.mac===e.target.value);if(x)openReserve(x);}},[el('option',{value:''},'— دستگاه را انتخاب کن —'),...unreserved.map(l=>el('option',{value:l.mac,selected:macEq(l.mac,resForm.mac)},(l.name||'بدون نام')+' · '+l.ip))])]):null,
+     node('div','np-wan-form',[
+      node('label','np-set-field',[node('span','','نام (انگلیسی)'),el('input',{'class':'np-input',dir:'ltr',placeholder:'Printer',value:resForm.name,input:e=>{resForm.name=e.target.value;}})]),
+      node('label','np-set-field',[node('span','','MAC'),el('input',{'class':'np-input',dir:'ltr',placeholder:'AA:BB:CC:DD:EE:FF',value:resForm.mac,input:e=>{resForm.mac=e.target.value;}})]),
+      node('label','np-set-field',[node('span','','IP ثابت'),el('input',{'class':'np-input',dir:'ltr',placeholder:pre+'20',value:resForm.ip,input:e=>{resForm.ip=e.target.value;}})])]),
+     node('small','np-dhcp-help','دستگاه بعد از قطع و وصل Wi-Fi یا کابل، IP جدید را می‌گیرد.'),
+     node('div','np-set-actions',[button('ثبت IP ثابت',resSave,'np-primary'),button('انصراف',()=>{resForm=null;draw();},'np-light')])
+    ]):button('＋ IP ثابت جدید',()=>openReserve(null),'np-primary'),
+    unreserved.length&&!resForm?node('div','np-res-suggest',[node('div','np-set-label','دستگاه‌های متصل بدون IP ثابت'),
+     ...unreserved.slice(0,6).map(l=>node('div','np-res-row',[node('span','np-res-dot on',''),node('div','',[node('strong','',l.name||'بدون نام'),el('small',{dir:'ltr'},l.ip+' · '+l.mac)]),button('ثابت کن',()=>openReserve(l),'np-small np-light')]))]):null
+   ])
+  ]),
+  node('section','np-set-card',[
+   node('div','np-set-head',[node('span','np-set-ico','📋'),node('div','',[node('h3','','IPهای ثابت'),node('p','',res.length?faNum(res.length)+' دستگاه':'هنوز IP ثابتی ثبت نشده است.')])]),
+   res.length?node('div','np-res-list',res.slice().sort((a,b)=>Number(a.ip.split('.')[3])-Number(b.ip.split('.')[3])).map(r=>{const on=online.has(String(r.mac).toLowerCase());
+    return node('div','np-res-row',[node('span','np-res-dot'+(on?' on':''),''),
+     node('div','',[node('strong','',r.name),node('small','',on?'متصل':'خاموش یا دور از شبکه')]),
+     el('b',{'class':'np-res-ip',dir:'ltr'},r.ip),el('small',{'class':'np-res-mac',dir:'ltr'},r.mac),
+     node('div','np-res-actions',[el('button',{type:'button','class':'np-icon-btn',title:'ویرایش',click:()=>{resForm={name:r.name,mac:r.mac,ip:r.ip};draw();window.scrollTo&&window.scrollTo(0,0);}},'✎'),
+      el('button',{type:'button','class':'np-icon-btn danger',title:'حذف',click:()=>{if(confirm('IP ثابت «'+r.name+'» حذف شود؟ دستگاه از این به بعد IP خودکار می‌گیرد.'))execute(plus.unreserve,[r.mac]);}},'🗑')])]);})):
+    node('div','np-wan-note','از فهرست «دستگاه‌های متصل» بالا روی «ثابت کن» بزن، یا یک IP ثابت جدید بساز.')
+  ])
+ ]);
+}
 function parseWireguard(s) {
  let section='',f={};
  for(let ln of s.replace(/\r/g,'').split('\n')){
@@ -1249,7 +1335,7 @@ return view.extend({
   if(setupState.ok&&!setupState.setup_done)current='setup';
   try{themePref=localStorage.getItem('netpilot-theme')||'light';if(['light','dark','auto'].indexOf(themePref)<0)themePref='light';theme=resolveTheme();try{window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(themePref==='auto'){theme=resolveTheme();draw();}});}catch(e){}if(localStorage.getItem('netpilot-font-schema')!=='0130'){localStorage.setItem('netpilot-font','iransans');localStorage.setItem('netpilot-font-schema','0130');}fontPreference=localStorage.getItem('netpilot-font')||'iransans';fontSizePreference=localStorage.getItem('netpilot-font-size')||'normal';}catch(e){}
   let fonts=document.createElement('link');fonts.rel='stylesheet';fonts.href=L.resource('netpilot/fonts.css')+'?v=0130';document.head.appendChild(fonts);
-  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0156';document.head.appendChild(link);}
+  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0157';document.head.appendChild(link);}
   let root=el('div',{id:'np-root',dir:'rtl','class':'np-shell light'},[]);
   requestAnimationFrame(draw);
   // No polling while the tab is hidden: each status call starts several processes on the router.

@@ -533,3 +533,46 @@
 #np-root .np-wan-warn{color:var(--warn);font-size:12.5px;align-self:center}
 @media (max-width:1000px){#np-root .np-wan-hero{grid-template-columns:1fr}}
 @media (max-width:640px){#np-root .np-wan-types,#np-root .np-wan-form,#np-root .np-wan-form.two,#np-root .np-wan-facts{grid-template-columns:1fr}}
+
+/* DHCP and fixed IPs (0.15). */
+#np-root .np-dhcp-stats{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+#np-root .np-dhcp-stats>div{background:var(--light);border-radius:16px;padding:10px 14px;min-width:0}
+#np-root .np-dhcp-stats small{display:block;color:var(--muted);font-size:12px}
+#np-root .np-dhcp-stats b{display:block;font-size:17px;margin-top:2px;text-align:right}
+#np-root .np-dhcp-map{margin-top:20px}
+#np-root .np-dhcp-bar{position:relative;height:30px;border-radius:12px;background:var(--light);overflow:visible}
+#np-root .np-dhcp-pool{position:absolute;top:0;bottom:0;border-radius:12px;background:linear-gradient(90deg,#c7d2fe,#ddd6fe)}
+#np-root.dark .np-dhcp-pool{background:linear-gradient(90deg,#3730a3,#5b21b6)}
+#np-root .np-dhcp-tick{position:absolute;top:5px;width:4px;height:20px;border-radius:2px;margin-left:-2px}
+#np-root .np-dhcp-tick.lease{background:#10b981}
+#np-root .np-dhcp-tick.res{background:#f59e0b;top:2px;height:26px}
+#np-root .np-dhcp-tick.router{background:#4f46e5;top:-3px;height:36px;width:6px;margin-left:-3px}
+#np-root .np-dhcp-scale{position:relative;height:18px;font-size:11.5px;color:var(--muted);margin-top:6px;font-family:ui-monospace,Consolas,monospace}
+#np-root .np-dhcp-scale span{position:absolute;top:0;white-space:nowrap}
+#np-root .np-dhcp-scale span.mid{transform:translateX(-50%)}
+#np-root .np-dhcp-legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;color:var(--muted)}
+#np-root .np-dhcp-legend span::before{content:'';display:inline-block;width:10px;height:10px;border-radius:3px;margin-left:6px;vertical-align:-1px}
+#np-root .np-dhcp-legend .router::before{background:#4f46e5}
+#np-root .np-dhcp-legend .pool::before{background:#c7d2fe}
+#np-root .np-dhcp-legend .lease::before{background:#10b981}
+#np-root .np-dhcp-legend .res::before{background:#f59e0b}
+#np-root .np-dhcp-range{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+#np-root .np-dhcp-ip{display:flex;align-items:center;direction:ltr;background:var(--light);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+#np-root .np-dhcp-ip em{font-style:normal;color:var(--muted);padding:0 4px 0 14px;font-size:14px;white-space:nowrap}
+#np-root .np-dhcp-ip .np-input{border:0;background:transparent;padding-left:2px;box-shadow:none}
+#np-root .np-dhcp-help{display:block;color:var(--muted);font-size:12px;margin:8px 0 14px}
+#np-root .np-res-form{background:var(--light);border-radius:18px;padding:14px 16px 4px;margin-bottom:6px}
+#np-root .np-res-form .np-input{background:var(--surface)}
+#np-root .np-res-suggest{margin-top:8px}
+#np-root .np-res-list{display:flex;flex-direction:column;gap:8px}
+#np-root .np-res-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 14px;border:1px solid var(--border);border-radius:16px;margin-bottom:8px}
+#np-root .np-res-list .np-res-row{grid-template-columns:auto minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.2fr) auto;margin:0}
+#np-root .np-res-row strong{display:block;font-size:14px}
+#np-root .np-res-row small{display:block;color:var(--muted);font-size:12px}
+#np-root .np-res-dot{width:10px;height:10px;border-radius:50%;background:#cbd5e1}
+#np-root .np-res-dot.on{background:#10b981;box-shadow:0 0 0 4px #10b98126}
+#np-root .np-res-ip{font-size:15px;text-align:right}
+#np-root .np-res-mac{font-family:ui-monospace,Consolas,monospace;text-align:right}
+#np-root .np-res-actions{display:flex;gap:2px}
+@media (max-width:1100px){#np-root .np-dhcp-stats{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:640px){#np-root .np-dhcp-stats{grid-template-columns:1fr 1fr}#np-root .np-res-list .np-res-row{grid-template-columns:auto minmax(0,1fr) auto}#np-root .np-res-list .np-res-mac{display:none}#np-root .np-res-list .np-res-ip{grid-column:2;font-size:13px}#np-root .np-dhcp-scale span.mid{display:none}}

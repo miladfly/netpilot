@@ -91,19 +91,20 @@ function saveDhcp(a) {
 }
 function reserve(a) {
   if(!mac(a.mac) || !ipv4(a.ip) || !hostname(a.name)) return res(false,'MAC، IP یا نام دستگاه نامعتبر است');
+  a.mac=lc(a.mac);
   let c=uci.cursor(), lan=c.get('network','lan','ipaddr')||'', mask=c.get('network','lan','netmask')||'';
   let out=c.get('network','npout','ipaddr')||'';
   if((mask!='255.255.255.0' || !sameSubnet24(a.ip,lan) || a.ip==lan) && (!out || !sameSubnet24(a.ip,out) || a.ip==out)) return res(false,'IP باید در شبکه LAN /24 و متفاوت از IP روتر باشد');
   let conflict=false, target=null;
   c.foreach('dhcp','host',function(s){
     if(!mac(s.mac||'')) return;
-    if(s.mac==a.mac) target=s['.name'];
-    if(s.ip==a.ip && s.mac!=a.mac) conflict=true;
+    if(lc(s.mac)==a.mac) target=s['.name'];
+    if(s.ip==a.ip && lc(s.mac)!=a.mac) conflict=true;
   });
   if(conflict) return res(false,'این IP برای دستگاه دیگری رزرو شده است');
   for(let line in rows(fs.readfile('/tmp/dhcp.leases'))) {
     let f=tokens(line);
-    if(length(f)>=3 && f[2]==a.ip && f[1]!=a.mac)
+    if(length(f)>=3 && f[2]==a.ip && lc(f[1])!=a.mac)
       return res(false,'این IP اکنون در اجاره DHCP دستگاه دیگری است؛ IP آزاد انتخاب کنید');
   }
   if(!target) target=c.add('dhcp','host');
@@ -117,7 +118,7 @@ function reserve(a) {
 function unreserve(a) {
   if(!mac(a.mac)) return res(false,'MAC نامعتبر');
   let c=uci.cursor(), names=[];
-  c.foreach('dhcp','host',function(s){if(s.mac==a.mac) push(names,s['.name']);});
+  c.foreach('dhcp','host',function(s){if(lc(s.mac||'')==lc(a.mac)) push(names,s['.name']);});
   if(!length(names)) return res(false,'رزرو پیدا نشد');
   for(let x in names) c.delete('dhcp',x);
   c.commit('dhcp');
