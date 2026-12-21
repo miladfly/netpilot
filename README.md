@@ -3,7 +3,7 @@
 پنل مدیریت شبکه و VPN برای OpenWrt 25.12، با رابط فارسی و راست‌به‌چپ.
 NetPilot روی LuCI نصب می‌شود: ورود، نشست و دسترسی‌ها همان LuCI است و فقط نمای مدیریت جایگزین می‌شود.
 
-**نسخه فعلی: 0.14.0** — [تغییرات](CHANGELOG.md)
+**نسخه فعلی: 0.15.0** — [تغییرات](CHANGELOG.md)
 
 ## چه کاری انجام می‌دهد
 
@@ -23,8 +23,8 @@ NetPilot روی LuCI نصب می‌شود: ورود، نشست و دسترسی�
 
 | هدف | سخت‌افزار | فایل نصب |
 |---|---|---|
-| `whw01` | Linksys Velop WHW01 با OpenWrt 25.12 (ipq40xx) | `netpilot-0.14.0-whw01.tar.gz` |
-| `x86-64` | ماشین مجازی VMware / VirtualBox / Proxmox، یا PC با OpenWrt x86-64 | فایل `netpilot-0.14.0-vmware.ova` (آماده) یا `netpilot-0.14.0-x86-64.tar.gz` |
+| `whw01` | Linksys Velop WHW01 با OpenWrt 25.12 (ipq40xx) | `netpilot-0.15.0-whw01.tar.gz` |
+| `x86-64` | ماشین مجازی VMware / VirtualBox / Proxmox، یا PC با OpenWrt x86-64 | فایل `netpilot-0.15.0-vmware.ova` (آماده) یا `netpilot-0.15.0-x86-64.tar.gz` |
 
 ## نصب
 
@@ -35,7 +35,7 @@ NetPilot روی LuCI نصب می‌شود: ورود، نشست و دسترسی�
 خلاصه نصب روی روتری که OpenWrt دارد:
 
 ```sh
-cd /tmp && tar -xzf netpilot-0.14.0-<target>.tar.gz && cd netpilot-0.14.0-<target>
+cd /tmp && tar -xzf netpilot-0.15.0-<target>.tar.gz && cd netpilot-0.15.0-<target>
 sh install.sh --check     # فقط بررسی؛ چیزی تغییر نمی‌کند
 sh install.sh             # نصب یا ارتقا
 ```

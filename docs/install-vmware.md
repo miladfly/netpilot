@@ -22,8 +22,8 @@ sh tools/ovf/build-ovf.sh
 
 | فایل | کاربرد |
 |---|---|
-| `dist/netpilot-0.14.0-vmware.ova` | یک فایل برای Import |
-| `dist/netpilot-0.14.0-vmware/` | همان محتوا به‌صورت OVF + VMDK + `.mf` |
+| `dist/netpilot-0.15.0-vmware.ova` | یک فایل برای Import |
+| `dist/netpilot-0.15.0-vmware/` | همان محتوا به‌صورت OVF + VMDK + `.mf` |
 
 تنظیمات اختیاری با متغیر محیطی:
 

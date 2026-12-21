@@ -18,7 +18,7 @@ for target in whw01 x86-64; do
  P="$W/x/netpilot-$VERSION-$target"
  (cd "$P" && sha256sum -c SHA256SUMS >/dev/null 2>&1) && ok "$target: SHA256SUMS verifies" || bad "$target: SHA256SUMS"
  [ "$(wc -l < "$P/manifest.txt")" = "$(cd "$P/payload" && find . -type f | wc -l)" ] && ok "$target: manifest lists every payload file" || bad "$target: manifest mismatch"
- for f in usr/share/rpcd/ucode/netpilot_setup.uc usr/sbin/netpilot-setup usr/libexec/netpilot/dns-guard.sh etc/profile.d/netpilot-setup.sh usr/share/netpilot/VERSION www/luci-static/resources/netpilot/v014.css; do
+ for f in usr/share/rpcd/ucode/netpilot_setup.uc usr/sbin/netpilot-setup usr/libexec/netpilot/dns-guard.sh etc/profile.d/netpilot-setup.sh usr/share/netpilot/VERSION www/luci-static/resources/netpilot/v014.css www/luci-static/resources/netpilot/theme.css; do
   grep -qx "$f" "$P/manifest.txt" || bad "$target: $f missing"
  done
  [ "$(cat "$P/payload/usr/share/netpilot/TARGET")" = "$target" ] && ok "$target: target marker" || bad "$target: target marker"

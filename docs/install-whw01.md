@@ -11,13 +11,13 @@
 از کامپیوتر:
 
 ```bash
-scp -O netpilot-0.14.0-whw01.tar.gz root@192.168.1.1:/tmp/
+scp -O netpilot-0.15.0-whw01.tar.gz root@192.168.1.1:/tmp/
 ```
 
 روی روتر:
 
 ```sh
-cd /tmp && tar -xzf netpilot-0.14.0-whw01.tar.gz && cd netpilot-0.14.0-whw01
+cd /tmp && tar -xzf netpilot-0.15.0-whw01.tar.gz && cd netpilot-0.15.0-whw01
 sh install.sh --check
 sh install.sh
 ```
