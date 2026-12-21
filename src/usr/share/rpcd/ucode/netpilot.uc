@@ -37,7 +37,14 @@ function status() {
     let w6 = w['ipv6-address'] || [];
     let radios = [];
     c.foreach('wireless', 'wifi-device', function(s) {
-        push(radios, { name: s['.name'], band: s.band || s.hwmode || '?', disabled: s.disabled == '1' });
+        let r = { name: s['.name'], band: s.band || s.hwmode || '?', disabled: s.disabled == '1', channel: s.channel || 'auto', htmode: s.htmode || '', ssid: '', encryption: '', has_key: false };
+        c.foreach('wireless', 'wifi-iface', function(i) {
+            if (i.device == s['.name'] && i.mode == 'ap' && r.ssid == '') {
+                r.ssid = i.ssid || ''; r.encryption = i.encryption || 'none'; r.has_key = length(i.key || '') > 0;
+                if (i.disabled == '1') r.disabled = true;
+            }
+        });
+        push(radios, r);
     });
     let boardId = fs.readfile('/tmp/sysinfo/board_name') || '';
     let isVm = index(fs.readfile('/etc/openwrt_release') || '', 'x86/64') >= 0;
@@ -102,7 +109,7 @@ function setWan(a) {
 function setWifi(a) {
     if (!valid(a.radio, /^[a-zA-Z0-9_-]{1,30}$/,30) ||
         !valid(a.ssid,/^[^\r\n]{1,32}$/,32) ||
-        !valid(a.password,/^.{8,63}$/,63) ||
+        (a.password != '' && !valid(a.password,/^.{8,63}$/,63)) ||
         index(['psk2','sae-mixed','sae'],a.encryption) < 0 ||
         !valid(a.channel,/^(auto|[0-9]{1,3})$/,4)) return result(false,'نام، کانال یا روش رمزنگاری وای‌فای معتبر نیست');
     let c = openUci();
@@ -118,6 +125,8 @@ function setWifi(a) {
     c.foreach('wireless','wifi-iface',function(s) {
         if (s.device == a.radio && s.mode == 'ap' && !target) target = s['.name'];
     });
+    if (a.password == '' && !(target && length(c.get('wireless',target,'key') || '') >= 8))
+        return result(false,'رمز وای‌فای باید ۸ تا ۶۳ کاراکتر باشد');
     if (!target) target = c.add('wireless','wifi-iface');
     c.set('wireless', target, 'device', a.radio);
     c.set('wireless', target, 'mode', 'ap');
@@ -125,7 +134,7 @@ function setWifi(a) {
     c.set('wireless', target, 'ssid', a.ssid);
     c.set('wireless', target, 'encryption', a.encryption);
     c.set('wireless', a.radio, 'channel', a.channel);
-    c.set('wireless', target, 'key', a.password);
+    if (a.password != '') c.set('wireless', target, 'key', a.password);
     c.set('wireless', a.radio, 'disabled', a.enabled ? '0' : '1');
     c.set('wireless', target, 'disabled', a.enabled ? '0' : '1');
     c.commit('wireless');

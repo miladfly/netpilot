@@ -689,22 +689,40 @@ function internet(){const w=sys.wan||{};return node('div','np-page',[
   hint('فقط فیلدهای موردنیاز پروتکل انتخاب‌شده اعمال می‌شوند. تغییر WAN ممکن است اتصال را قطع کند.','warn'),
   button('ذخیره و اتصال',()=>{if(confirm('تنظیم WAN تغییر کند؟'))execute(base.wan,[value('wan-proto'),value('wan-ip'),value('wan-mask'),value('wan-gateway'),value('wan-user'),value('wan-password'),value('wan-dns'),'']);},'np-primary')
  ])]);}
+function wifiRadio(r,i){
+ const band=r.band==='2g'?'2.4':r.band==='5g'?'5':r.band==='6g'?'6':r.band,on=!r.disabled;
+ const encs=[['sae-mixed','WPA2/WPA3','سازگار با همه دستگاه‌ها؛ پیشنهادی'],['sae','WPA3','امن‌ترین؛ دستگاه‌های قدیمی وصل نمی‌شوند'],['psk2','WPA2','برای دستگاه‌های خیلی قدیمی']];
+ const enc=encs.some(e=>e[0]===r.encryption)?r.encryption:'sae-mixed';
+ const chans=(r.band==='2g'?['auto','1','6','11']:['auto','36','40','44','48','100','104','108','112','116','120','124','128','132','136','140','149','153','157','161']);
+ if(r.channel&&!chans.includes(String(r.channel)))chans.push(String(r.channel));
+ const pass=field('رمز','wf-pass-'+i,r.has_key?'بدون تغییر':'۸ تا ۶۳ کاراکتر','password');
+ const input=pass.querySelector('input');
+ const eye=el('button',{type:'button',class:'np-eye',title:'نمایش رمز','aria-label':'نمایش رمز',click:()=>{input.type=input.type==='password'?'text':'password';}},'👁');
+ pass.appendChild(eye);
+ return node('section','np-panel np-radio'+(on?'':' off'),[
+  node('div','np-radio-head',[
+   node('span','np-radio-band',[node('b','',band),node('small','','GHz')]),
+   node('div','np-radio-title',[node('strong','',r.ssid||'بدون نام'),node('small','',[on?'روشن':'خاموش',' · کانال ',r.channel==='auto'||!r.channel?'خودکار':String(r.channel),' · ',node('span','np-num',r.name)])]),
+   toggle(on?'روشن':'خاموش','wf-on-'+i,on,c=>{const t=$('wf-on-'+i)?.previousSibling;if(t)t.textContent=c?'روشن':'خاموش';})]),
+  node('div','np-form-grid',[field('نام شبکه (SSID)','wf-ssid-'+i,'NetPilot','text',r.ssid||''),pass]),
+  node('div','np-field',[node('span','','امنیت'),node('div','np-enc',encs.map(([k,l,d])=>el('label',{class:'np-enc-opt'},[el('input',{type:'radio',name:'wf-enc-'+i,value:k,checked:k===enc},[]),node('span','',[node('strong','',l),node('small','',d)])])))]),
+  el('details',{'class':'np-more'},[el('summary',{},'تنظیمات کانال'),select('کانال رادیو','wf-ch-'+i,chans.map(c=>[c,c==='auto'?'خودکار (پیشنهادی)':c]),String(r.channel||'auto')),node('small','np-note','«خودکار» کم‌ترافیک‌ترین کانال را انتخاب می‌کند. فقط اگر تداخل داری کانال را دستی عوض کن.')]),
+  node('div','np-inline',[button('ذخیره',()=>{
+   const ssid=value('wf-ssid-'+i),pw=value('wf-pass-'+i),encSel=document.querySelector('#np-root input[name="wf-enc-'+i+'"]:checked')?.value||enc,enabled=!!$('wf-on-'+i)?.checked;
+   if(!ssid)return info('نام شبکه را وارد کن.',true);
+   if(pw&&(pw.length<8||pw.length>63))return info('رمز باید ۸ تا ۶۳ کاراکتر باشد.',true);
+   if(!pw&&!r.has_key)return info('برای این شبکه یک رمز بگذار.',true);
+   if(!confirm('تنظیمات Wi-Fi ذخیره شود؟ دستگاه‌هایی که با Wi-Fi وصل‌اند چند ثانیه قطع می‌شوند'+(pw||ssid!==r.ssid?' و باید با نام یا رمز جدید دوباره وصل شوند.':'.')))return;
+   execute(base.wifi,[r.name,ssid,pw,enabled,value('wf-ch-'+i)||'auto',encSel],()=>{setField('wf-pass-'+i,'');});
+  },'np-primary')])
+ ]);
+}
 function wifi(){
  const radios=sys.wifi||[];
  return node('div','np-page',[
-  heading('تنظیمات وای‌فای','نام شبکه، رمز، کانال و حالت امنیتی برای هر رادیوی دستگاه'),
-  radios.length?node('div','np-grid-two',radios.map((r,i)=>card('رادیوی '+r.name+' — '+(r.band==='2g'?'۲.۴ گیگاهرتز':r.band==='5g'?'۵ گیگاهرتز':r.band),'تنظیمات واقعی OpenWrt؛ به‌روزرسانی ممکن است ارتباط وای‌فای را قطع کند',[
-   field('نام شبکه (SSID)','wf-ssid-'+i,'NetPilot-WiFi','text',r.ssid||''),
-   field('رمز وای‌فای (۸ تا ۶۳ کاراکتر)','wf-pass-'+i,'یک رمز قوی','password'),
-   select('کانال','wf-ch-'+i,(r.band==='2g'?['auto','1','6','11']:['auto','36','40','44','48','100','104','108','112','116','120','124','128','132','136','140','149','153','157','161']).map(c=>[c,c==='auto'?'خودکار':c]),'auto'),
-   select('امنیت','wf-enc-'+i,[['sae-mixed','WPA2/WPA3 Mixed'],['sae','WPA3'],['psk2','WPA2']], 'sae-mixed'),
-   select('فعال بودن رادیو','wf-on-'+i,[['1','روشن'],['0','خاموش']],r.disabled?'0':'1'),
-   button('ذخیره رادیو '+r.name,()=>{
-     if(!confirm('تنظیمات وای‌فای رادیو تغییر کند؟ ارتباط کاربرانی که وصل هستند ممکن است قطع شود.'))return;
-     execute(base.wifi,[r.name,value('wf-ssid-'+i),value('wf-pass-'+i),value('wf-on-'+i)==='1',value('wf-ch-'+i),value('wf-enc-'+i)]);
-   },'np-primary')
-  ]))):card('دستگاه فاقد Wi-Fi','در VMware کارت وای‌فای فیزیکی وجود ندارد',[hint('این بخش روی Google Wifi و Linksys دارای رادیو نمایش داده می‌شود.')]),
-  hint('WPA3 در برخی دستگاه‌ها و کلاینت‌های قدیمی پشتیبانی نمی‌شود. در صورت ناسازگاری گزینه WPA2/WPA3 را آزمایش کن.')
+  node('div','np-hello',[node('div','',[node('h1','','شبکه Wi-Fi'),node('p','','نام، رمز و امنیت شبکه بی‌سیم هر رادیو')])]),
+  radios.length?node('div','np-radio-grid',radios.map(wifiRadio)):node('section','np-panel',node('div','np-empty',[node('span','np-empty-ico','📶'),node('strong','','این دستگاه Wi-Fi ندارد'),node('p','','ماشین مجازی (VMware) کارت بی‌سیم ندارد. برای Wi-Fi یک اکسس‌پوینت به پورت LAN وصل کن یا NetPilot را روی روتری با رادیو نصب کن.')])),
+  radios.length?node('small','np-note','ذخیره تنظیمات، اتصال Wi-Fi همه دستگاه‌ها را چند ثانیه قطع می‌کند. اگر از طریق Wi-Fi به پنل وصلی، بعد از تغییر نام یا رمز با اطلاعات جدید دوباره وصل شو.'):null
  ]);
 }
 let peerResult='';

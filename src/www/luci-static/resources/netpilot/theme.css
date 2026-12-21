@@ -300,3 +300,29 @@
  #np-root .np-mini-seg{grid-column:1/-1;grid-row:3;justify-self:start}
  #np-root .np-device-more{padding:4px 12px 14px}
 }
+/* Wi-Fi page. */
+#np-root .np-radio-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:20px;align-items:start}
+#np-root .np-radio-head{display:flex;align-items:center;gap:14px}
+#np-root .np-radio-band{width:56px;height:56px;border-radius:18px;background:linear-gradient(135deg,#6366f1,#7c3aed);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1;flex:none;box-shadow:0 8px 18px #6366f133}
+#np-root .np-radio.off .np-radio-band{background:linear-gradient(135deg,#94a3b8,#64748b);box-shadow:none}
+#np-root .np-radio-band b{font-size:17px}
+#np-root .np-radio-band small{font-size:10px;opacity:.85}
+#np-root .np-radio-title{flex:1;display:flex;flex-direction:column;min-width:0}
+#np-root .np-radio-title strong{font-size:17px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#np-root .np-radio-title small{color:var(--muted);font-size:12px}
+#np-root .np-radio-head .np-toggle-row{gap:10px;color:var(--muted);font-size:12.5px}
+#np-root .np-radio .np-field{position:relative}
+#np-root .np-eye{position:absolute;left:8px;bottom:7px;border:0;background:transparent;font-size:15px;opacity:.6;width:30px;height:30px;border-radius:8px}
+#np-root .np-eye:hover{opacity:1;background:var(--light)}
+#np-root .np-radio .np-field input[type=password],#np-root .np-radio .np-field input[id^=wf-pass]{padding-left:42px}
+#np-root .np-enc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+#np-root .np-enc-opt{position:relative;display:block;cursor:pointer}
+#np-root .np-enc-opt input{position:absolute;opacity:0}
+#np-root .np-enc-opt>span{display:flex;flex-direction:column;height:100%;border:1px solid var(--border);background:var(--solid);border-radius:14px;padding:10px 12px;transition:border-color .15s}
+#np-root .np-enc-opt strong{font-size:13px;color:var(--ink)}
+#np-root .np-enc-opt small{font-size:11px;color:var(--muted);line-height:1.7}
+#np-root .np-enc-opt input:checked+span{border-color:var(--accent);background:var(--light);box-shadow:0 0 0 3px #6366f11f}
+#np-root .np-enc-opt input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+#np-root .np-empty-ico{font-size:40px}
+#np-root .np-empty strong{color:var(--ink);font-size:16px}
+@media(max-width:710px){#np-root .np-radio-grid{grid-template-columns:1fr}#np-root .np-enc{grid-template-columns:1fr}}
