@@ -435,32 +435,44 @@ function importBasicProxyLink(link){
 }
 function subscriptionPanel(){
  const sub=controlState.subscriptions||{},groups=sub.groups||[],job=sub.test||{},results=sub.results||{};
- const all=controlState.profiles||[];
+ const all=(controlState.profiles||[]).filter(p=>!p.obsolete),timeout=()=>Number(value('sub-timeout')||5);
+ const rank=p=>{const r=results[p.id];return r?(r.passed?Number(r.ms)||0:1e9):5e8;};
  const renderGroup=g=>{
-  const list=all.filter(p=>(p.subscription||'manual')===g.id),expanded=subscriptionExpanded[g.id]!==false;
-  const currentJob=job.group===g.id;
-  return node('article','np-sub-group',[
-   node('div','np-sub-head',[button((expanded?'▾ ':'▸ ')+g.name,()=>{subscriptionExpanded[g.id]=!expanded;draw();},'np-light'),node('span','np-pill',list.length+' کانفیگ'),
-    g.id!=='manual'?button('به‌روزرسانی',()=>execute(manager.subscription_refresh,[g.id]),'np-small np-light'):null,
-    button('سنجش کانفیگ‌ها',()=>execute(manager.subscription_test,[g.id,false,Number(value('sub-timeout')||5)]),'np-small np-light'),
-    button('انتخاب بهترین و اتصال',()=>execute(manager.subscription_test,[g.id,true,Number(value('sub-timeout')||5)]),'np-small np-primary'),
-    g.id!=='manual'?button('حذف اشتراک',()=>{if(confirm('اشتراک و کانفیگ‌های غیرفعال آن حذف شوند؟'))execute(manager.subscription_delete,[g.id]);},'np-small np-outline-danger'):null]),
+  const list=all.filter(p=>(p.subscription||'manual')===g.id).sort((a,b)=>rank(a)-rank(b)),showAll=subscriptionExpanded[g.id]===true;
+  const running=job.group===g.id&&job.status==='running',loading=['loading','queued'].includes(g.status);
+  const ok=list.filter(p=>results[p.id]?.passed).length,tested=list.filter(p=>results[p.id]).length;
+  const icon=(glyph,label,fn,cls='')=>el('button',{type:'button',class:'np-icon-btn '+cls,title:label,'aria-label':label+' '+g.name,click:fn},glyph);
+  const meta=[list.length+' کانفیگ',tested?ok+' سالم از '+tested+' سنجیده‌شده':'هنوز سنجیده نشده',g.updated?'به‌روزرسانی '+ago(Date.now()/1000-g.updated):null].filter(Boolean).join(' · ');
+  let status=null;
+  if(job.group===g.id&&!running&&job.status)status=job.status==='done'?(job.best?hint('سنجش تمام شد؛ سریع‌ترین: '+plainName(all.find(p=>p.id===job.best)?.name||job.best)):hint('هیچ کانفیگ سالمی پیدا نشد؛ اتصال فعلی دست نخورد.','warn')):hint('سنجش کامل نشد؛ دوباره امتحان کن.','warn');
+  return node('section','np-panel np-subgroup',[
+   node('div','np-panel-head',[
+    node('div','np-subgroup-title',[node('span','np-type-ico','🔗'),node('div','',[node('h3','',g.name),node('small','',meta)])]),
+    node('div','np-inline',[
+     g.id!=='manual'?icon('⟳','دریافت دوباره کانفیگ‌ها',()=>execute(manager.subscription_refresh,[g.id])):null,
+     g.id!=='manual'?icon('🗑','حذف اشتراک',()=>{if(confirm('اشتراک «'+g.name+'» و کانفیگ‌های غیرفعال آن حذف شوند؟'))execute(manager.subscription_delete,[g.id]);},'danger'):null,
+     button('سنجش همه',()=>execute(manager.subscription_test,[g.id,false,timeout()]),'np-small np-light'),
+     button('اتصال به سریع‌ترین',()=>execute(manager.subscription_test,[g.id,true,timeout()]),'np-small np-primary')])]),
    g.error?hint(g.error,'warn'):null,
-   g.status==='loading'||g.status==='queued'?hint('در حال دریافت و اعتبارسنجی کانفیگ‌ها…'):null,
-   currentJob?hint(job.status==='running'?'در حال سنجش: '+(job.completed||0)+' از '+(job.total||0):job.status==='done'?(job.best?'آزمون تمام شد؛ بهترین: '+(all.find(p=>p.id===job.best)?.name||job.best):'هیچ اتصال موفقی پیدا نشد؛ اتصال سالم قبلی حفظ شد.'):'آزمون پایان موفق نداشت؛ تنظیمات اتصال را بررسی کنید.',job.status==='error'?'warn':''):null,
-   expanded?node('div','np-sub-entries',list.length?list.map(p=>{
-    const r=results[p.id],active=controlState.tunnel?.profile_id===p.id;
-    return node('div','np-sub-entry',[node('div','',[node('strong','',p.name),node('small','np-mono',p.protocol+' · '+(p.endpoint||'سرور ذخیره‌شده'))]),node('span','np-pill '+(r?.passed?'good':''),r?(r.passed?r.ms+' ms':'ناموفق'):'تست نشده'),active?node('span','np-pill good','انتخاب‌شده'):null,button('اتصال',()=>connectProfile(p.id),'np-small np-primary'),button('مدیریت',()=>{setField('profile-filter',p.name);openProfiles(p.protocol==='shadowsocks'?'shadowsocks':'singbox');},'np-small np-light')]);
-   }):hint('هنوز کانفیگی دریافت نشده است.')):null
+   loading?node('div','np-progress indeterminate',[node('i','',''),node('small','','در حال دریافت و بررسی کانفیگ‌ها…')]):null,
+   running?node('div','np-progress',[el('i',{style:'width:'+Math.round(100*(job.completed||0)/Math.max(1,job.total||1))+'%'},[]),node('small','','در حال سنجش: '+(job.completed||0)+' از '+(job.total||0))]):null,
+   status,
+   list.length?node('div','np-server-list',(showAll?list:list.slice(0,8)).map(serverRow)):(!loading?node('p','np-note','هنوز کانفیگی دریافت نشده است.'):null),
+   list.length>8?button(showAll?'نمایش کمتر':'نمایش همه ('+list.length+')',()=>{subscriptionExpanded[g.id]=!showAll;draw();},'np-small np-ghost np-more-btn'):null
   ]);
  };
+ const manual=all.some(p=>!p.subscription&&p.engine==='xray');
  return node('div','np-subscriptions',[
- card('اشتراک Xray و انتخاب بهترین اتصال','لینک اشتراک در فایل خصوصی ذخیره می‌شود؛ کلیدها و URL کامل در فهرست نمایش داده نمی‌شوند',[
- node('div','np-form-grid',[field('نام اشتراک','sub-name','اشتراک من'),field('لینک HTTPS اشتراک','sub-url','https://…','password'),field('مهلت هر اتصال در سنجش؛ ثانیه','sub-timeout','5','number','5')]),
- button('افزودن و دریافت کانفیگ‌ها',()=>execute(manager.subscription_add,[value('sub-name'),value('sub-url')],()=>{setField('sub-url','');}),'np-primary'),
- button('تازه‌سازی نتیجه سنجش و اشتراک‌ها',()=>refresh(true),'np-light'),hint('سنجش، HTTPS واقعی را از هر کانفیگ و با موتور مستقل بررسی می‌کند؛ اتصال جاری تا پایان سنجش تغییر نمی‌کند. زمان نمایش‌داده‌شده مدت برقراری اتصال و دریافت HTTPS است. «انتخاب بهترین و اتصال» پس از آزمون به سریع‌ترین کانفیگ موفق متصل و Failover دستی قبلی را متوقف می‌کند.')]),
- ...groups.map(renderGroup),
- all.some(p=>!p.subscription&&p.engine==='xray')?renderGroup({id:'manual',name:'لینک‌های تکی Xray'}):null
+  node('section','np-panel',[
+   node('div','np-panel-head',[node('div','',[node('h3','','افزودن اشتراک'),node('small','','لینک HTTPS اشتراک را بچسبان؛ کانفیگ‌ها خودکار دریافت می‌شوند')])]),
+   node('div','np-sub-add',[field('نام','sub-name','اشتراک من'),field('لینک اشتراک','sub-url','https://…','password'),button('افزودن',()=>execute(manager.subscription_add,[value('sub-name'),value('sub-url')],()=>{setField('sub-url','');}),'np-primary')]),
+   el('details',{'class':'np-more'},[el('summary',{},'تنظیمات سنجش'),
+    field('مهلت هر کانفیگ در سنجش؛ ثانیه','sub-timeout','5','number',formDrafts[formKey('sub-timeout')]||'5'),
+    node('small','np-note','سنجش با یک موتور جدا، اتصال HTTPS واقعی هر کانفیگ را امتحان می‌کند و اتصال فعلی را تا پایان دست نمی‌زند. عدد نمایش‌داده‌شده زمان برقراری اتصال و دریافت HTTPS است. «اتصال به سریع‌ترین» Failover دستی قبلی را متوقف می‌کند.')]),
+   node('small','np-note','لینک و کلیدها در فایل خصوصی روتر ذخیره می‌شوند و در فهرست نمایش داده نمی‌شوند.')]),
+  groups.length||manual?null:node('section','np-panel',node('div','np-empty',[node('p','','هنوز اشتراکی اضافه نشده. بعد از افزودن، کانفیگ‌ها اینجا گروه‌بندی و بر اساس سرعت مرتب می‌شوند.')])),
+  ...groups.map(renderGroup),
+  manual?renderGroup({id:'manual',name:'لینک‌های تکی'}):null
  ]);
 }
 function saveFailover(enabled){execute(manager.profile_failover,[enabled,value('fo-primary'),value('fo-backup'),Number(value('fo-failures')),Number(value('fo-interval')),Number(value('fo-timeout')),Number(value('fo-recovery')),value('fo-return'),value('fo-method'),value('fo-target')]);}

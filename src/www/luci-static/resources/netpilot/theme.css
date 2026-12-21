@@ -240,3 +240,17 @@
  #np-root .np-seg{flex-wrap:wrap}
  #np-root .np-seg-item{flex:1 1 30%;min-width:0;padding:8px 10px}
 }
+/* Subscriptions tab. */
+#np-root .np-sub-add{display:grid;grid-template-columns:minmax(140px,.8fr) minmax(0,2fr) auto;gap:12px;align-items:end}
+#np-root .np-sub-add .np-button{min-height:43px;padding:0 26px}
+#np-root .np-subgroup-title{display:flex;align-items:center;gap:12px;min-width:0}
+#np-root .np-subgroup-title .np-type-ico{margin:0;flex:none}
+#np-root .np-progress{position:relative;display:flex;flex-direction:column;gap:6px}
+#np-root .np-progress::before{content:'';display:block;height:6px;border-radius:9px;background:var(--light)}
+#np-root .np-progress i{position:absolute;top:0;right:0;height:6px;border-radius:9px;background:linear-gradient(90deg,#7c3aed,#6366f1);transition:width .4s}
+#np-root .np-progress.indeterminate i{width:30%;animation:np-slide 1.3s ease-in-out infinite}
+#np-root .np-progress small{color:var(--muted);font-size:12px}
+@keyframes np-slide{0%{right:0}50%{right:70%}100%{right:0}}
+#np-root .np-more-btn{align-self:center}
+@media(max-width:710px){#np-root .np-sub-add{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){#np-root .np-progress.indeterminate i{animation:none}}
