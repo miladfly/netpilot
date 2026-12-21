@@ -682,15 +682,69 @@ function routing(){
    node('tbody','',r.map(x=>node('tr','',[node('td','np-mono',x.target),node('td','',x.route==='vpn'?'VPN فعال':'WAN مستقیم'),node('td','',button('حذف',()=>{if(confirm('قانون حذف شود؟'))execute(plus.route_delete,[x.target]);},'np-small np-outline-danger'))])))
   ])):hint('هنوز قانون دستی تعریف نشده است.')
  ])]);}
-function internet(){const w=sys.wan||{};return node('div','np-page',[
- heading('اتصال اینترنت','WAN از طریق DHCP، IP ثابت یا PPPoE'),
- card('WAN فعلی','تنظیم دستگاه فیزیکی از نسخه قبلی حفظ می‌شود',[
-  node('div','np-grid-three',[metric('وضعیت',w.up?'متصل':'قطع','رابط '+(w.device||'—'),'info','◎'),metric('آدرس فعلی',w.ip||'—','WAN','neutral','↗'),metric('پروتکل',w.proto||'dhcp','روش اتصال','neutral','⌘')]),
-  select('روش WAN','wan-proto',[['dhcp','DHCP'],['static','Static IP'],['pppoe','PPPoE']],w.proto||'dhcp'),
-  node('div','np-form-grid',[field('IP ثابت','wan-ip','192.0.2.2','text',w.ip||''),field('Mask','wan-mask','255.255.255.0'),field('Gateway','wan-gateway','192.0.2.1'),field('DNS اصلی','wan-dns','1.1.1.1'),field('نام کاربری PPPoE','wan-user','user@isp'),field('رمز PPPoE','wan-password','••••••','password')]),
-  hint('فقط فیلدهای موردنیاز پروتکل انتخاب‌شده اعمال می‌شوند. تغییر WAN ممکن است اتصال را قطع کند.','warn'),
-  button('ذخیره و اتصال',()=>{if(confirm('تنظیم WAN تغییر کند؟'))execute(base.wan,[value('wan-proto'),value('wan-ip'),value('wan-mask'),value('wan-gateway'),value('wan-user'),value('wan-password'),value('wan-dns'),'']);},'np-primary')
- ])]);}
+/* Internet / WAN (0.15): live status first, then one form for the chosen connection type. */
+let wanDraft=null,wanBusy=false;
+function wanTypes(){return [
+ ['dhcp','🔌','خودکار (DHCP)','مودم یا شبکه IP می‌دهد؛ رایج‌ترین حالت'],
+ ['static','📍','IP ثابت','سرویس‌دهنده یک IP مشخص داده است'],
+ ['pppoe','🔐','PPPoE','نام کاربری و رمز از سرویس‌دهنده (مثل ADSL/VDSL بدون مودم روتر)']];}
+function wanInput(label,key,ph,help,type='text'){
+ return node('label','np-set-field',[node('span','',label),el('input',{'class':'np-input',dir:'ltr',type,placeholder:ph,value:wanDraft[key]||'',autocomplete:type==='password'?'new-password':'off',input:e=>{wanDraft[key]=e.target.value;}}),help?node('small','',help):null]);
+}
+function wanSave(){
+ const d=wanDraft,ip=/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+ if(wanBusy)return;
+ if(d.proto==='static'&&(!ip.test(d.ip)||!ip.test(d.mask)||!ip.test(d.gateway)))return info('IP، ماسک یا Gateway نامعتبر است.',true);
+ if(d.proto==='pppoe'&&!d.username.trim())return info('نام کاربری PPPoE را وارد کن.',true);
+ if(d.proto==='pppoe'&&!d.password&&!(setupState.wan?.proto==='pppoe'))return info('رمز PPPoE را وارد کن.',true);
+ for(const x of [d.dns1,d.dns2])if(x&&!ip.test(x))return info('آدرس DNS نامعتبر است: '+x,true);
+ if(!confirm('تنظیم اینترنت عوض شود؟ اینترنت چند ثانیه قطع می‌شود و اگر تنظیم اشتباه باشد وصل نمی‌شود.'))return;
+ wanBusy=true;draw();
+ base.wan(d.proto,d.ip,d.mask,d.gateway,d.username.trim(),d.password,d.dns1,d.dns2).then(r=>{
+  if(r&&r.ok===false)throw Error(r.message||'خطا');
+  info(r?.message||'ذخیره شد؛ اتصال در حال برقراری است.');wanDraft=null;
+  setTimeout(()=>{loadSetup();refresh(true);},5000);
+ }).catch(e=>info('ذخیره ناموفق: '+e.message,true)).finally(()=>{wanBusy=false;draw();});
+}
+function internet(){
+ const cfg=setupState.wan||{},live=cfg.status||{},w=sys.wan||{};
+ if(!wanDraft){const dns=Array.isArray(cfg.dns)?cfg.dns:(cfg.dns?String(cfg.dns).split(/\s+/):[]);
+  wanDraft={proto:cfg.proto||w.proto||'dhcp',ip:cfg.ip||'',mask:cfg.mask||'255.255.255.0',gateway:cfg.gateway||'',username:cfg.username||'',password:'',dns1:dns[0]||'',dns2:dns[1]||''};}
+ const d=wanDraft,up=live.up??w.up,addr=cfg.status?(live.up?live.ip:''):(w.up&&w.ip&&w.ip!=='-'?w.ip:''),type=wanTypes().find(t=>t[0]===(cfg.proto||w.proto||'dhcp'))||wanTypes()[0];
+ const dev=live.device||w.device||cfg.device||'',ports=setupState.ports||[],dnsLive=(live.dns||[]).join('، ');
+ const changed=d.proto!==(cfg.proto||'dhcp');
+ return node('div','np-page',[
+  heading('اینترنت و WAN','اتصال روتر به مودم یا سرویس‌دهنده اینترنت',button('↻ تازه‌سازی',()=>{loadSetup();refresh(true);},'np-light')),
+  node('section','np-wan-hero '+(up?'up':'down'),[
+   node('div','np-wan-state',[node('span','np-wan-dot',''),node('div','',[node('small','','وضعیت اینترنت'),node('strong','',up?'متصل':'قطع'),node('p','',up?'از '+(live.uptime?uptimeText(live.uptime):'چند لحظه')+' پیش · '+type[2]:'کابل اینترنت و مودم را بررسی کن، بعد نوع اتصال پایین را.')])]),
+   node('div','np-wan-facts',[
+    node('div','',[node('small','','IP روی WAN'),el('b',{dir:'ltr'},addr?(addr+(live.mask?'/'+live.mask:'')):'—')]),
+    node('div','',[node('small','','Gateway'),el('b',{dir:'ltr'},live.gateway||'—')]),
+    node('div','',[node('small','','DNS سرویس‌دهنده'),el('b',{dir:'ltr'},dnsLive||'—')]),
+    node('div','',[node('small','','پورت'),el('b',{dir:'ltr'},dev||'—')])])
+  ]),
+  ports.length?node('div','np-wan-ports',ports.map(p=>node('div','np-wan-port'+(p.link?' on':'')+(p.name===dev||p.name===cfg.device?' wan':''),[
+   node('span','np-wan-plug',p.link?'●':'○'),node('div','',[el('strong',{dir:'ltr'},p.name),node('small','',(p.name===dev||p.name===cfg.device?'اینترنت · ':'')+(p.link?'کابل وصل':'بدون کابل'))])]))):null,
+  node('section','np-set-card',[
+   node('div','np-set-head',[node('span','np-set-ico','🌐'),node('div','',[node('h3','','نوع اتصال'),node('p','','اگر مطمئن نیستی، «خودکار» را انتخاب کن.')])]),
+   node('div','np-wan-types',wanTypes().map(([v,ic,l,s])=>el('button',{type:'button','class':'np-pref np-wan-type'+(d.proto===v?' on':''),'aria-pressed':d.proto===v?'true':'false',click:()=>{d.proto=v;draw();}},[
+    node('span','np-wan-type-ico',ic),node('strong','',l),node('small','',s),v===(cfg.proto||'dhcp')?node('em','','فعلی'):null]))),
+   d.proto==='static'?node('div','np-wan-form',[
+    wanInput('IP ثابت','ip','203.0.113.10'),wanInput('ماسک شبکه','mask','255.255.255.0','معمولاً 255.255.255.0'),wanInput('Gateway','gateway','203.0.113.1','آدرس مودم یا روتر سرویس‌دهنده')]):null,
+   d.proto==='pppoe'?node('div','np-wan-form two',[
+    wanInput('نام کاربری','username','user@isp'),
+    wanInput('رمز','password',cfg.proto==='pppoe'?'بدون تغییر':'','',  'password')]):null,
+   d.proto==='dhcp'?node('div','np-wan-note','روتر IP، Gateway و DNS را خودکار از مودم می‌گیرد. چیزی برای وارد کردن نیست.'):null,
+   el('details',{'class':'np-set-more'},[el('summary',{},'DNS دلخواه برای اتصال اینترنت'),
+    node('p','','خالی بگذار تا DNS سرویس‌دهنده استفاده شود. DNS امن پنل (صفحه امنیت و DNS) جداست و روی آن اولویت دارد.'),
+    node('div','np-wan-form two',[wanInput('DNS اول','dns1','1.1.1.1'),wanInput('DNS دوم','dns2','9.9.9.9')])]),
+   node('div','np-set-actions',[
+    el('button',{type:'button','class':'np-button np-primary',disabled:wanBusy,click:wanSave},wanBusy?'در حال اتصال…':'ذخیره و اتصال'),
+    changed?button('انصراف',()=>{wanDraft=null;draw();},'np-light'):null,
+    node('small','np-wan-warn','⚠ اینترنت چند ثانیه قطع می‌شود.')])
+  ])
+ ]);
+}
 function wifiRadio(r,i){
  const band=r.band==='2g'?'2.4':r.band==='5g'?'5':r.band==='6g'?'6':r.band,on=!r.disabled;
  const encs=[['sae-mixed','WPA2/WPA3','سازگار با همه دستگاه‌ها؛ پیشنهادی'],['sae','WPA3','امن‌ترین؛ دستگاه‌های قدیمی وصل نمی‌شوند'],['psk2','WPA2','برای دستگاه‌های خیلی قدیمی']];
@@ -1195,7 +1249,7 @@ return view.extend({
   if(setupState.ok&&!setupState.setup_done)current='setup';
   try{themePref=localStorage.getItem('netpilot-theme')||'light';if(['light','dark','auto'].indexOf(themePref)<0)themePref='light';theme=resolveTheme();try{window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(themePref==='auto'){theme=resolveTheme();draw();}});}catch(e){}if(localStorage.getItem('netpilot-font-schema')!=='0130'){localStorage.setItem('netpilot-font','iransans');localStorage.setItem('netpilot-font-schema','0130');}fontPreference=localStorage.getItem('netpilot-font')||'iransans';fontSizePreference=localStorage.getItem('netpilot-font-size')||'normal';}catch(e){}
   let fonts=document.createElement('link');fonts.rel='stylesheet';fonts.href=L.resource('netpilot/fonts.css')+'?v=0130';document.head.appendChild(fonts);
-  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0155';document.head.appendChild(link);}
+  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0156';document.head.appendChild(link);}
   let root=el('div',{id:'np-root',dir:'rtl','class':'np-shell light'},[]);
   requestAnimationFrame(draw);
   // No polling while the tab is hidden: each status call starts several processes on the router.

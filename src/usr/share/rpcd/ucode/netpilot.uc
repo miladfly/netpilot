@@ -82,21 +82,28 @@ function setWan(a) {
     if (index(['dhcp','static','pppoe'], a.proto) < 0) return result(false,'نوع WAN نامعتبر است');
     if (a.proto == 'static' && (!ip4(a.ipaddr) || !ip4(a.gateway) || !ip4(a.netmask)))
         return result(false,'آدرس، ماسک یا گیت‌وی معتبر نیست');
+    let c = openUci();
+    // An empty PPPoE password keeps the saved one, so the panel never has to show it.
+    let oldPass = c.get('network','wan','password') || '';
+    if (a.proto == 'pppoe' && !a.password && c.get('network','wan','proto') == 'pppoe' && oldPass) a.password = oldPass;
     if (a.proto == 'pppoe' && (!valid(a.username,/^[^\r\n]{1,128}$/,128) || !valid(a.password,/^[^\r\n]{1,128}$/,128)))
         return result(false,'نام کاربری یا رمز PPPoE معتبر نیست');
-    if (a.proto == 'static' && ((a.dns1 && !ip4(a.dns1)) || (a.dns2 && !ip4(a.dns2))))
+    if ((a.dns1 && !ip4(a.dns1)) || (a.dns2 && !ip4(a.dns2)))
         return result(false,'آدرس DNS معتبر نیست');
-    let c = openUci();
+    if (a.proto == 'static') {
+        let n = function(x) { let v = 0; for (let o in split(x,'.')) v = v*256 + int(o); return v; }, m = n(a.netmask);
+        if ((n(a.ipaddr) & m) != (n(a.gateway) & m)) return result(false,'Gateway باید در همان شبکه IP ثابت باشد');
+        if (a.ipaddr == a.gateway) return result(false,'IP ثابت و Gateway نباید یکی باشند');
+    }
     ensure(c,'network','wan','interface');
     for (let k in ['ipaddr','netmask','gateway','username','password','dns','peerdns']) c.delete('network','wan',k);
     c.set('network','wan','proto',a.proto);
-    if (a.proto == 'static') {
+    if (a.proto == 'static')
         for (let k in ['ipaddr','netmask','gateway']) c.set('network','wan',k,a[k]);
-        let dns = [];
-        if (a.dns1) push(dns,a.dns1);
-        if (a.dns2) push(dns,a.dns2);
-        if (length(dns)) { c.set('network','wan','dns',dns); c.set('network','wan','peerdns','0'); }
-    }
+    let dns = [];
+    if (a.dns1) push(dns,a.dns1);
+    if (a.dns2) push(dns,a.dns2);
+    if (length(dns)) { c.set('network','wan','dns',dns); c.set('network','wan','peerdns','0'); }
     if (a.proto == 'pppoe') {
         c.set('network','wan','username',a.username);
         c.set('network','wan','password',a.password);

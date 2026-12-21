@@ -502,3 +502,34 @@
 #np-root.dark .np-set-alert{background:#78350f40;color:#fcd34d}
 @media (max-width:1000px){#np-root .np-set-two{grid-template-columns:1fr}#np-root .np-set-links,#np-root .np-set-facts{grid-template-columns:1fr}}
 @media (max-width:640px){#np-root .np-pref-grid.three{grid-template-columns:1fr 1fr 1fr;gap:8px}#np-root .np-pref{padding:8px}#np-root .np-pref-swatch{height:44px}#np-root .np-pref-sample{font-size:16px}}
+
+/* Internet / WAN (0.15). */
+#np-root .np-wan-hero{border-radius:28px;padding:24px;color:#fff;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:20px;align-items:center;margin-bottom:14px;background:linear-gradient(135deg,#4f46e5,#7c3aed);box-shadow:0 24px 50px #6366f140}
+#np-root .np-wan-hero.down{background:linear-gradient(135deg,#b91c1c,#e11d48);box-shadow:0 24px 50px #e11d4830}
+#np-root .np-wan-state{display:flex;gap:16px;align-items:center}
+#np-root .np-wan-dot{width:18px;height:18px;border-radius:50%;background:#4ade80;box-shadow:0 0 0 7px #4ade8040;flex:none}
+#np-root .np-wan-hero.down .np-wan-dot{background:#fecaca;box-shadow:0 0 0 7px #ffffff30}
+#np-root .np-wan-state small{display:block;font-size:12px;opacity:.8}
+#np-root .np-wan-state strong{display:block;font-size:28px;line-height:1.3}
+#np-root .np-wan-state p{margin:2px 0 0;font-size:13px;opacity:.85}
+#np-root .np-wan-facts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#np-root .np-wan-facts>div{background:#ffffff1f;border-radius:16px;padding:10px 14px;min-width:0}
+#np-root .np-wan-facts small{display:block;font-size:12px;opacity:.75}
+#np-root .np-wan-facts b{display:block;font-size:14.5px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#np-root .np-wan-ports{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+#np-root .np-wan-port{display:flex;gap:10px;align-items:center;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:8px 14px;min-width:130px}
+#np-root .np-wan-port strong{display:block;font-size:13.5px;text-align:right}
+#np-root .np-wan-port small{color:var(--muted);font-size:11.5px}
+#np-root .np-wan-plug{color:var(--muted);font-size:14px}
+#np-root .np-wan-port.on .np-wan-plug{color:var(--good)}
+#np-root .np-wan-port.wan{border-color:#a5b4fc;box-shadow:0 0 0 3px #6366f114}
+#np-root .np-wan-types{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:18px}
+#np-root .np-wan-type{position:relative;padding:16px}
+#np-root .np-wan-type-ico{font-size:22px;margin-bottom:4px}
+#np-root .np-wan-type em{position:absolute;top:12px;left:12px;font-style:normal;font-size:11px;font-weight:700;color:var(--accent);background:var(--light);border-radius:99px;padding:2px 10px}
+#np-root .np-wan-form{display:grid;grid-template-columns:repeat(3,1fr);gap:0 14px}
+#np-root .np-wan-form.two{grid-template-columns:1fr 1fr}
+#np-root .np-wan-note{background:var(--light);border-radius:16px;padding:14px 16px;font-size:13.5px;color:var(--muted)}
+#np-root .np-wan-warn{color:var(--warn);font-size:12.5px;align-self:center}
+@media (max-width:1000px){#np-root .np-wan-hero{grid-template-columns:1fr}}
+@media (max-width:640px){#np-root .np-wan-types,#np-root .np-wan-form,#np-root .np-wan-form.two,#np-root .np-wan-facts{grid-template-columns:1fr}}
