@@ -1463,12 +1463,44 @@ function setupPage(){
  card('راه‌اندازی از کنسول','برای VMware یا وقتی پنل در دسترس نیست',[node('pre','np-code','netpilot-setup            منوی راه‌اندازی\nnetpilot-setup --status   نمایش آدرس‌ها'),hint('در نسخه OVF، کارت شبکه ۱ (eth0) شبکه داخلی و کارت شبکه ۲ (eth1) اینترنت است.')]),
  ]);
 }
+/* Health check (0.15): a score, checks grouped by area, a fix button per problem and a copyable report. */
+const healthGroups=[
+ ['net','🌐','اتصال اینترنت',['wan','gateway','internet','dns']],
+ ['vpn','🛡','VPN',['tunnel','dnsguard']],
+ ['sys','⚙','روتر',['clock','storage','iranlist','password']]];
+const healthFix={wan:['تنظیم اینترنت','internet'],gateway:['تنظیم اینترنت','internet'],internet:['تنظیم اینترنت','internet'],dns:['DNS','security'],
+ tunnel:['مرکز VPN','vpn'],dnsguard:['امنیت و DNS','security'],clock:['وضعیت سیستم','system'],storage:['وضعیت سیستم','system'],iranlist:['مسیریابی','routing'],password:['گذاشتن رمز','settings']};
+function healthReport(r){
+ const lines=['NetPilot '+(setupState.version||'')+' · '+(setupState.target||'')+' · '+new Date((r.time||Date.now()/1000)*1000).toLocaleString('en-GB'),r.message,''];
+ for(const c of r.checks||[])lines.push((c.ok?'[OK]   ':'[FAIL] ')+c.label+': '+c.detail);
+ return lines.join('\n');
+}
 function health(){
- const r=healthResult,checks=r?.checks||[],bad=checks.filter(c=>!c.ok).length;
+ const r=healthResult,checks=r?.checks||[],ok=checks.filter(c=>c.ok).length,bad=checks.length-ok;
+ const pct=checks.length?Math.round(ok/checks.length*100):0,known=new Set(healthGroups.flatMap(g=>g[3]));
+ const groups=healthGroups.map(([id,ico,title,ids])=>[id,ico,title,checks.filter(c=>ids.includes(c.id))]);
+ const extra=checks.filter(c=>!known.has(c.id));if(extra.length)groups.push(['other','•','سایر',extra]);
+ const row=c=>{const fix=healthFix[c.id];return node('div','np-hc-row'+(c.ok?'':' bad'),[
+  node('span','np-hc-ico',c.ok?'✓':'!'),
+  node('div','np-hc-text',[node('strong','',c.label),el('small',{dir:'auto'},c.detail||''),!c.ok&&c.fix?node('p','',c.fix):null]),
+  !c.ok&&fix?button(fix[0]+' ←',()=>go(fix[1]),'np-small np-light'):null]);};
  return node('div','np-page',[
- heading('بررسی سلامت','اینترنت، DNS، تونل، ساعت و فضای دستگاه را در چند ثانیه بررسی می‌کند',button(healthBusy?'در حال بررسی…':'↻ بررسی دوباره',runHealth,'np-primary')),
- r?node('div','np-health-summary '+(bad?'warn':'good'),[node('span','np-health-big',bad?'!':'✓'),node('div','',[node('strong','',r.message),node('small','',new Date().toLocaleTimeString('fa-IR'))])]):hint(healthBusy?'در حال اجرای آزمون‌ها…':'برای شروع «بررسی دوباره» را بزن.'),
- node('div','np-check-list',checks.map(c=>node('div','np-check '+(c.ok?'ok':'fail'),[node('span','np-check-ico',c.ok?'✓':'✕'),node('div','',[node('strong','',c.label),node('small','',c.detail),c.fix?node('p','np-check-fix',c.fix):null])])))
+  heading('بررسی سلامت','اینترنت، DNS، تونل، ساعت و فضای روتر در چند ثانیه'),
+  node('section','np-sec-hero np-hc-hero'+(!r?' idle':bad?' warn':''),[
+   node('div','np-sec-ring',[el('div',{'class':'np-hc-gauge',style:'--p:'+(r?pct:0)},[node('b','',r?faNum(ok)+'/'+faNum(checks.length):healthBusy?'…':'؟')])]),
+   node('div','np-hc-hero-text',[
+    node('strong','',healthBusy&&!r?'در حال بررسی…':!r?'هنوز بررسی نشده':bad?faNum(bad)+' مورد نیاز به توجه دارد':'همه‌چیز سالم است'),
+    node('p','',r?'آخرین بررسی: '+new Date((r.time||Date.now()/1000)*1000).toLocaleTimeString('fa-IR',{hour:'2-digit',minute:'2-digit'}):'حدود ۱۰ ثانیه طول می‌کشد.'),
+    node('div','np-hc-actions',[
+     el('button',{type:'button','class':'np-button np-hc-run',disabled:healthBusy,click:runHealth},healthBusy?'در حال بررسی…':'↻ بررسی دوباره'),
+     r?el('button',{type:'button','class':'np-button np-hc-copy',click:()=>{const t=healthReport(r);try{navigator.clipboard.writeText(t).then(()=>info('گزارش کپی شد؛ برای پشتیبان بفرست.'),()=>downloadText('netpilot-health.txt',t));}catch(e){downloadText('netpilot-health.txt',t);}}},'⧉ کپی گزارش'):null])])
+  ]),
+  healthBusy&&!r?node('div','np-hc-skeleton',[0,1,2].map(()=>node('div','',''))):null,
+  r?node('div','np-hc-groups',groups.filter(g=>g[3].length).map(([id,ico,title,list])=>{const gbad=list.filter(c=>!c.ok).length;
+   return node('section','np-set-card np-hc-group'+(gbad?' bad':''),[
+    node('div','np-hc-ghead',[node('span','np-set-ico',ico),node('h3','',title),node('span','np-hc-badge'+(gbad?' bad':''),gbad?faNum(gbad)+' مشکل':'سالم')]),
+    ...list.sort((a,b)=>(a.ok?1:0)-(b.ok?1:0)).map(row)]);})):null,
+  r&&!checks.some(c=>c.id==='tunnel')?node('small','np-dhcp-help','VPN خاموش است؛ بررسی تونل و محافظت DNS انجام نشد.'):null
  ]);
 }
 function draw(){
@@ -1487,7 +1519,7 @@ return view.extend({
   if(setupState.ok&&!setupState.setup_done)current='setup';
   try{themePref=localStorage.getItem('netpilot-theme')||'light';if(['light','dark','auto'].indexOf(themePref)<0)themePref='light';theme=resolveTheme();try{window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(themePref==='auto'){theme=resolveTheme();draw();}});}catch(e){}if(localStorage.getItem('netpilot-font-schema')!=='0130'){localStorage.setItem('netpilot-font','iransans');localStorage.setItem('netpilot-font-schema','0130');}fontPreference=localStorage.getItem('netpilot-font')||'iransans';fontSizePreference=localStorage.getItem('netpilot-font-size')||'normal';}catch(e){}
   let fonts=document.createElement('link');fonts.rel='stylesheet';fonts.href=L.resource('netpilot/fonts.css')+'?v=0130';document.head.appendChild(fonts);
-  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0160';document.head.appendChild(link);}
+  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0161';document.head.appendChild(link);}
   let root=el('div',{id:'np-root',dir:'rtl','class':'np-shell light'},[]);
   requestAnimationFrame(draw);
   // No polling while the tab is hidden: each status call starts several processes on the router.

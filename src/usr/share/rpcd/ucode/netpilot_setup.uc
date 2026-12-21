@@ -230,11 +230,16 @@ function health() {
 	let wan = wanStatus();
 	add('wan', 'اتصال WAN', wan.up && wan.ip != '', wan.up ? (wan.ip || 'بدون IP') : 'قطع',
 		'کابل اینترنت و تنظیمات WAN را بررسی کن.');
-	add('gateway', 'دسترسی به Gateway', wan.gateway != '' && match(sh('ping -c 1 -W 2 ' + q(wan.gateway) + ' >/dev/null 2>&1 && echo yes'), /yes/) != null,
-		wan.gateway || 'نامشخص', 'مودم یا روتر بالادستی پاسخ نمی‌دهد.');
+	// Round-trip time in ms, or -1 when there is no reply.
+	function rtt(host, wait) {
+		let m = match(sh('ping -c 1 -W ' + wait + ' ' + q(host) + ' 2>/dev/null'), /time[=<]([0-9.]+) ?ms/);
+		return m ? +m[1] : -1;
+	}
+	let gw = wan.gateway != '' ? rtt(wan.gateway, 2) : -1;
+	add('gateway', 'دسترسی به Gateway', gw >= 0, wan.gateway ? (gw >= 0 ? sprintf('%s · %d ms', wan.gateway, gw) : wan.gateway) : 'نامشخص', 'مودم یا روتر بالادستی پاسخ نمی‌دهد.');
 	// Traffic the router itself originates uses the main table, so this is the direct path.
-	let directOk = match(sh('ping -c 1 -W 3 1.1.1.1 >/dev/null 2>&1 && echo yes'), /yes/) != null;
-	add('internet', 'اینترنت مستقیم', directOk, directOk ? 'در دسترس' : 'بدون پاسخ', 'اینترنت سرویس‌دهنده قطع است یا ICMP مسدود شده.');
+	let direct = rtt('1.1.1.1', 3);
+	add('internet', 'اینترنت مستقیم', direct >= 0, direct >= 0 ? sprintf('در دسترس · %d ms', direct) : 'بدون پاسخ', 'اینترنت سرویس‌دهنده قطع است یا ICMP مسدود شده.');
 	let resolved = sh("nslookup openwrt.org 127.0.0.1 2>/dev/null | awk '/^Address/ && !/#/ {print $NF; exit}'");
 	add('dns', 'DNS روتر', resolved != '', resolved || 'پاسخی دریافت نشد', 'سرورهای DNS را در بخش راه‌اندازی بررسی کن.');
 	let mode = c.get('netpilot', 'main', 'proxy_mode') || 'off';
@@ -254,7 +259,7 @@ function health() {
 	add('iranlist', 'فهرست IP ایران', fs.access('/etc/netpilot/iran4.txt') == true, listAge || 'نسخه همراه بسته', 'فهرست را از بخش مسیریابی به‌روز کن.');
 	add('password', 'رمز مدیر', rootHasPassword(), rootHasPassword() ? 'تنظیم شده' : 'تنظیم نشده', 'از بخش راه‌اندازی رمز مدیر را تنظیم کن.');
 	let bad = length(filter(checks, x => !x.ok));
-	return reply(true, bad ? sprintf('%d مورد نیاز به بررسی دارد.', bad) : 'همه بررسی‌ها موفق بود.', { checks: checks });
+	return reply(true, bad ? sprintf('%d مورد نیاز به بررسی دارد.', bad) : 'همه بررسی‌ها موفق بود.', { checks: checks, time: time() });
 }
 
 return { netpilot_setup: {

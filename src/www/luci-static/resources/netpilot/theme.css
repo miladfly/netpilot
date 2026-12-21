@@ -672,3 +672,39 @@
 #np-root .np-byp-chip button{border:0;background:transparent;color:var(--muted);font-size:16px;line-height:1;cursor:pointer;width:22px;height:22px;border-radius:50%}
 #np-root .np-byp-chip button:hover{background:#fee2e2;color:var(--bad)}
 @media (max-width:640px){#np-root .np-byp-hero{grid-template-columns:1fr}#np-root .np-byp-switch{grid-row:2}#np-root .np-byp-tabs .np-seg-item{padding:9px 8px;font-size:13px}#np-root .np-byp-grid{grid-template-columns:1fr 1fr}#np-root .np-byp-add{flex-direction:column}#np-root .np-byp-toolbar .np-search{max-width:none}}
+
+/* Health check (0.15). */
+#np-root .np-hc-hero{flex-direction:row;justify-content:flex-start;text-align:right;gap:28px;padding:26px 30px;margin-bottom:18px}
+#np-root .np-hc-hero.idle{background:linear-gradient(160deg,#64748b,#475569);box-shadow:0 24px 50px #47556930}
+#np-root .np-hc-gauge{--p:0;position:relative;width:112px;height:112px;border-radius:50%;display:grid;place-items:center;background:#ffffff14}
+#np-root .np-hc-gauge::before{content:'';position:absolute;inset:0;border-radius:50%;background:conic-gradient(#fff calc(var(--p)*1%),#ffffff33 0);-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 11px),#000 calc(100% - 10px));mask:radial-gradient(farthest-side,transparent calc(100% - 11px),#000 calc(100% - 10px))}
+#np-root .np-hc-hero .np-hc-gauge b{position:relative;width:auto;height:auto;background:none;color:#fff;font-size:24px;box-shadow:none}
+#np-root .np-hc-hero .np-sec-ring{background:transparent;box-shadow:none;width:auto;height:auto}
+#np-root .np-hc-hero-text strong{display:block;font-size:24px}
+#np-root .np-hc-hero-text p{margin:4px 0 14px;opacity:.85;font-size:13.5px}
+#np-root .np-hc-actions{display:flex;gap:10px;flex-wrap:wrap}
+#np-root .np-hc-run{background:#fff!important;color:#4f46e5!important;border:0!important}
+#np-root .np-hc-hero.warn .np-hc-run{color:#b45309!important}
+#np-root .np-hc-copy{background:#ffffff26!important;color:#fff!important;border:0!important}
+#np-root .np-hc-groups{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;align-items:start}
+#np-root .np-hc-group{margin:0}
+#np-root .np-hc-group.bad{border-color:#fcd34d}
+#np-root .np-hc-ghead{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+#np-root .np-hc-ghead h3{margin:0;font-size:16px;flex:1}
+#np-root .np-hc-badge{font-size:12px;font-weight:700;border-radius:99px;padding:3px 10px;background:#d1fae5;color:#047857}
+#np-root .np-hc-badge.bad{background:#fef3c7;color:#b45309}
+#np-root.dark .np-hc-badge{background:#06574633;color:#6ee7b7}
+#np-root.dark .np-hc-badge.bad{background:#78350f40;color:#fcd34d}
+#np-root .np-hc-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start;padding:10px 0;border-top:1px solid var(--border)}
+#np-root .np-hc-ico{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;background:#d1fae5;color:#047857}
+#np-root .np-hc-row.bad .np-hc-ico{background:#fef3c7;color:#b45309}
+#np-root .np-hc-text strong{display:block;font-size:14px}
+#np-root .np-hc-text small{display:block;color:var(--muted);font-size:12.5px;text-align:right}
+#np-root .np-hc-text p{margin:6px 0 0;font-size:12.5px;color:#b45309;background:#fffbeb;border-radius:10px;padding:6px 10px}
+#np-root.dark .np-hc-text p{background:#78350f33;color:#fcd34d}
+#np-root .np-hc-row .np-button{align-self:center;white-space:nowrap}
+#np-root .np-hc-skeleton{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+#np-root .np-hc-skeleton div{height:220px;border-radius:24px;background:linear-gradient(90deg,var(--light),var(--surface),var(--light));background-size:200% 100%;animation:np-shimmer 1.2s infinite linear}
+@keyframes np-shimmer{to{background-position:-200% 0}}
+@media (max-width:1100px){#np-root .np-hc-groups,#np-root .np-hc-skeleton{grid-template-columns:1fr}}
+@media (max-width:640px){#np-root .np-hc-hero{flex-direction:column;text-align:center}#np-root .np-hc-actions{justify-content:center}#np-root .np-hc-row{grid-template-columns:auto minmax(0,1fr)}#np-root .np-hc-row .np-button{grid-column:2;justify-self:start}}
