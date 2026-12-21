@@ -924,27 +924,62 @@ function bypass(){
  ]);
 }
 async function loadSystem(){try{const r=await manager.system_status();if(!r?.ok)throw Error(r?.message||'خطا');systemState=r;if(current==='system')draw();}catch(e){info(e.message,true);}}
+let logFilter='',logLevel='all',logBusy=false;
+function faNum(n,d=0){return Number(n||0).toLocaleString('fa-IR',{maximumFractionDigits:d,minimumFractionDigits:d});}
+function uptimeText(sec){
+ sec=Number(sec)||0;const d=Math.floor(sec/86400),h=Math.floor(sec%86400/3600),m=Math.floor(sec%3600/60);
+ return [d?faNum(d)+' روز':'',h?faNum(h)+' ساعت':'',!d&&m?faNum(m)+' دقیقه':''].filter(Boolean).join(' و ')||'کمتر از یک دقیقه';
+}
+function gauge(label,pct,main,sub,icon){
+ pct=Math.max(0,Math.min(100,pct||0));const tone=pct>=90?'bad':pct>=75?'warn':'good';
+ return node('div','np-gauge '+tone,[node('div','np-gauge-head',[node('span','np-gauge-ico',icon),node('span','',label),node('b','',faNum(pct)+'٪')]),
+  node('div','np-gauge-bar',el('i',{style:'width:'+pct+'%'},[])),node('div','np-gauge-foot',[node('strong','',main),node('small','',sub)])]);
+}
+async function loadLog(){
+ if(logBusy)return;logBusy=true;draw();
+ try{const r=await manager.system_log();if(!r?.ok)throw Error(r?.message||'خطا');systemLog=r.output||'';}catch(e){info(e.message,true);}finally{logBusy=false;draw();}
+}
+function logLines(){
+ const q=logFilter.trim().toLowerCase();
+ return String(systemLog||'').split('\n').filter(Boolean).map(l=>({l,lvl:/\b(err|error|crit|alert|emerg|fail(ed|ure)?)\b/i.test(l)?'err':/\b(warn|warning|notice)\b/i.test(l)?'warn':'info'}))
+  .filter(x=>(logLevel==='all'||(logLevel==='err'?x.lvl==='err':x.lvl!=='info'))&&(!q||x.l.toLowerCase().includes(q)));
+}
+function logPanel(){
+ const lines=systemLog?logLines():[],all=systemLog?String(systemLog).split('\n').filter(Boolean):[],errs=all.filter(l=>/\b(err|error|crit|fail(ed|ure)?)\b/i.test(l)).length;
+ return node('div','np-panel np-log-panel',[
+  node('div','np-log-head',[node('div','',[node('h3','','گزارش سیستم'),node('p','','۱۰۰ رویداد آخر روتر؛ سطرهایی که رمز یا کلید دارند حذف می‌شوند.')]),
+   node('div','np-actions',[button(logBusy?'در حال خواندن…':systemLog?'↻ خواندن دوباره':'خواندن گزارش',loadLog,systemLog?'np-light':'np-primary'),
+    systemLog?button('⬇ ذخیره',()=>{const url=URL.createObjectURL(new Blob([systemLog],{type:'text/plain'}));const a=document.createElement('a');a.href=url;a.download='netpilot-log-'+new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);},'np-light'):null])]),
+  systemLog?node('div','np-log-tools',[
+   node('div','np-chips',[['all','همه ('+faNum(all.length)+')'],['warn','هشدار و خطا'],['err','فقط خطا ('+faNum(errs)+')']].map(([k,l])=>button(l,()=>{logLevel=k;draw();},'np-chip'+(logLevel===k?' on':'')))),
+   el('input',{'class':'np-search',type:'search',placeholder:'جستجو در گزارش…',value:logFilter,input:e=>{logFilter=e.target.value;const box=$('np-log-box');if(box){box.replaceChildren(...logLines().map(x=>node('div','np-log-line '+x.lvl,x.l)));}}},[])]):null,
+  systemLog?el('div',{id:'np-log-box','class':'np-log',dir:'ltr'},lines.length?lines.map(x=>node('div','np-log-line '+x.lvl,x.l)):[node('div','np-log-empty','موردی پیدا نشد.')]):
+   node('div','np-log-placeholder',[node('span','','📄'),node('p','','گزارش فقط وقتی خوانده می‌شود که بخواهی؛ برای رفع مشکل یا فرستادن برای پشتیبان مفید است.')])]);
+}
 function system(){
- const s=systemState||{},mem=s.memory||{},used=Math.max(0,(mem.total||0)-(mem.available??mem.free??0)),disk=s.disk||{};
- const uptime=Number(s.uptime)||0,days=Math.floor(uptime/86400),hours=Math.floor(uptime%86400/3600),minutes=Math.floor(uptime%3600/60);
+ const s=systemState||{},mem=s.memory||{},disk=s.disk||{},ready=!!s.board;
+ const memUsed=Math.max(0,(mem.total||0)-(mem.available??mem.free??0)),memPct=mem.total?memUsed/mem.total*100:0;
+ const diskPct=disk.total?disk.used/disk.total*100:0,cpus=s.cpus||1,load=(s.load||[])[0]||0,loadPct=load/cpus*100;
+ const temp=s.temperature,ver=setupState.version||'',target='نسخه '+(setupState.target==='x86-64'?'VMware / x86':setupState.target==='whw01'?'WHW01':'OpenWrt');
  return node('div','np-page',[
- heading('وضعیت سیستم','اطلاعات زنده خود روتر؛ گزارش‌ها با حذف سطرهای دارای رمز و کلید',button('↻ تازه‌سازی',loadSystem,'np-light')),
- node('div','np-grid-four',[
- metric('دستگاه',s.board||'در حال دریافت…','Kernel '+(s.kernel||'—'),'info','▣'),
- metric('مدت روشن‌بودن',days+' روز '+hours+' ساعت '+minutes+' دقیقه','از آخرین راه‌اندازی','success','◷'),
- metric('حافظه RAM',fmtBytes(used), 'از '+fmtBytes(mem.total||0),'violet','▤'),
- metric('فضای مصرف‌شده',fmtBytes(disk.used||0),'از '+fmtBytes(disk.total||0),'neutral','▥')]),
- node('div','np-grid-two',[
- card('پردازش و حافظه','دادهٔ system.info و فایل‌سیستم خود دستگاه',[
- node('div','np-keyvalue',[node('span','','Load average 1 / 5 / 15'),node('strong','np-mono',(s.load||[]).map(x=>Number(x).toFixed(2)).join(' / ')||'—')]),
- node('div','np-keyvalue',[node('span','','RAM قابل استفاده'),node('strong','',fmtBytes(mem.available??mem.free??0))]),
- node('div','np-keyvalue',[node('span','','فضای آزاد'),node('strong','',fmtBytes(disk.free||0))]),
- node('div','np-keyvalue',[node('span','','OpenWrt'),node('strong','',s.release?.version||'—')])]),
- card('ترافیک زنده WAN','از زمان بازشدن پنل؛ گزارش تاریخی روزانه نیست',[buildPlot()])]),
- card('System Log','۱۰۰ سطر آخر؛ پس از درخواست خوانده می‌شود',[
- button('دریافت گزارش سیستم',async()=>{try{const r=await manager.system_log();if(!r?.ok)throw Error(r?.message||'خطا');systemLog=r.output||'گزارشی ثبت نشده';draw();}catch(e){info(e.message,true);}},'np-primary'),
- systemLog?node('pre','np-code',systemLog):hint('برای مشاهده، دکمه دریافت گزارش را بزنید.')])
- ]);
+  heading('وضعیت سیستم','سلامت سخت‌افزار و نرم‌افزار روتر، زنده',button('↻ تازه‌سازی',loadSystem,'np-light')),
+  node('div','np-sys-top',[
+   node('div','np-sys-hero',[
+    node('div','np-sys-model',[node('small','','دستگاه'),node('strong','',ready?s.board:'در حال خواندن…'),node('span','',target)]),
+    node('div','np-sys-facts',[
+     node('div','',[node('small','','روشن از'),node('b','',ready?uptimeText(s.uptime):'—')]),
+     node('div','',[node('small','','NetPilot'),el('b',{dir:'ltr'},ver||'—')]),
+     node('div','',[node('small','','OpenWrt'),el('b',{dir:'ltr'},s.release?.version||'—')]),
+     node('div','',[node('small','','هسته لینوکس'),el('b',{dir:'ltr'},s.kernel||'—')])]),
+    node('div','np-sys-hero-actions',[button('راه‌اندازی دوباره',()=>{if(confirm('روتر راه‌اندازی دوباره شود؟ اینترنت همه دستگاه‌ها حدود یک تا دو دقیقه قطع می‌شود.'))execute(plus.reboot,[],()=>info('روتر در حال راه‌اندازی دوباره است؛ یکی دو دقیقه بعد صفحه را تازه کن.'));},'np-sys-reboot')])]),
+   node('div','np-sys-gauges',[
+    gauge('پردازنده',loadPct,'بار '+faNum(load,2),faNum(cpus)+' هسته؛ میانگین ۱ دقیقه','⚙'),
+    gauge('حافظه RAM',memPct,fmtBytes(memUsed),'از '+fmtBytes(mem.total||0),'▤'),
+    gauge('فضای ذخیره',diskPct,fmtBytes(disk.used||0),'آزاد: '+fmtBytes(disk.free||0),'▥'),
+    temp!=null?gauge('دما',temp/90*100,faNum(temp)+'°C',temp>=75?'داغ است؛ تهویه را بررسی کن':'در محدوده عادی','🌡'):
+     node('div','np-gauge muted',[node('div','np-gauge-head',[node('span','np-gauge-ico','🌡'),node('span','','دما')]),node('div','np-gauge-foot',[node('strong','','بدون حسگر'),node('small','','این دستگاه دما گزارش نمی‌کند')])])])]),
+  node('div','np-panel np-sys-traffic',[node('div','np-log-head',[node('div','',[node('h3','','ترافیک زنده اینترنت'),node('p','','دریافت و ارسال روی WAN از زمانی که این صفحه باز است.')])]),buildPlot()]),
+  logPanel()]);
 }
 /* ---- Setup wizard, DNS protection, backup and health check (netpilot_setup) ---- */
 function wizardDraft(){
@@ -1071,7 +1106,7 @@ return view.extend({
   if(setupState.ok&&!setupState.setup_done)current='setup';
   try{theme=localStorage.getItem('netpilot-theme')||'light';if(localStorage.getItem('netpilot-font-schema')!=='0130'){localStorage.setItem('netpilot-font','iransans');localStorage.setItem('netpilot-font-schema','0130');}fontPreference=localStorage.getItem('netpilot-font')||'iransans';fontSizePreference=localStorage.getItem('netpilot-font-size')||'normal';}catch(e){}
   let fonts=document.createElement('link');fonts.rel='stylesheet';fonts.href=L.resource('netpilot/fonts.css')+'?v=0130';document.head.appendChild(fonts);
-  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0153';document.head.appendChild(link);}
+  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0154';document.head.appendChild(link);}
   let root=el('div',{id:'np-root',dir:'rtl','class':'np-shell light'},[]);
   requestAnimationFrame(draw);
   // No polling while the tab is hidden: each status call starts several processes on the router.

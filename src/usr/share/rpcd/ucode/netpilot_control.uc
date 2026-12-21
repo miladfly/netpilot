@@ -59,10 +59,13 @@ function bypassCountry(a){
  return reply(raw=='OK','دریافت فهرست کشور شروع شد؛ وضعیت را تازه‌سازی کنید.');
 }
 function bypassEngine(){let raw=run(['/bin/sh','-c','/usr/libexec/netpilot/install-bypass-dns.sh >/var/run/netpilot-dns-install.log 2>&1 </dev/null & echo OK']);return reply(raw=='OK','آماده‌سازی DNS از بسته‌های رسمی امضاشده شروع شد؛ گزارش نصب را بررسی کنید.');}
+function cpuCount(){let n=0;for(let l in split(fs.readfile('/proc/cpuinfo')||'','\n'))if(match(l,/^processor[ \t]*:/))n++;return n||1;}
+// Hottest thermal zone in °C, or null when the board has no sensor (VMware).
+function temperature(){let t=null;for(let z in fs.glob('/sys/class/thermal/thermal_zone*/temp')||[]){let v=+trim(fs.readfile(z)||'');if(v>1000&&v<150000&&(t==null||v/1000>t))t=v/1000;}return t;}
 function systemStatus(){
  let info=bus.call('system','info',{})||{},board=bus.call('system','board',{})||{};
  let disk=split(trim(run(['/bin/sh','-c',"df -kP / | awk 'NR==2 {print $2,$3,$4}'"])),/[ \t]+/);
- return reply(true,'وضعیت سیستم',{uptime:+info.uptime||0,localtime:+info.localtime||0,load:map(info.load||[],v=>v/65536),memory:info.memory||{},board:board.model||board.board_name||'',kernel:board.kernel||'',release:board.release||{},disk:{total:(+disk[0]||0)*1024,used:(+disk[1]||0)*1024,free:(+disk[2]||0)*1024}});
+ return reply(true,'وضعیت سیستم',{uptime:+info.uptime||0,localtime:+info.localtime||0,load:map(info.load||[],v=>v/65536),memory:info.memory||{},board:board.model||board.board_name||'',kernel:board.kernel||'',release:board.release||{},disk:{total:(+disk[0]||0)*1024,used:(+disk[1]||0)*1024,free:(+disk[2]||0)*1024},cpus:cpuCount(),temperature:temperature()});
 }
 function systemLog(){
  let lines=split(run(['/sbin/logread','-l','100']),'\n'),hidden=false,out=[];
