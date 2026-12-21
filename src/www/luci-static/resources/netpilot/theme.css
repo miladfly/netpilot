@@ -576,3 +576,19 @@
 #np-root .np-res-actions{display:flex;gap:2px}
 @media (max-width:1100px){#np-root .np-dhcp-stats{grid-template-columns:repeat(3,1fr)}}
 @media (max-width:640px){#np-root .np-dhcp-stats{grid-template-columns:1fr 1fr}#np-root .np-res-list .np-res-row{grid-template-columns:auto minmax(0,1fr) auto}#np-root .np-res-list .np-res-mac{display:none}#np-root .np-res-list .np-res-ip{grid-column:2;font-size:13px}#np-root .np-dhcp-scale span.mid{display:none}}
+
+/* VPN server (0.15). */
+#np-root .np-srv-hero.off{background:linear-gradient(135deg,#64748b,#475569);box-shadow:0 24px 50px #47556930}
+#np-root .np-srv-hero.off .np-wan-dot{background:#e2e8f0;box-shadow:0 0 0 7px #ffffff30}
+#np-root .np-srv-hero-act{grid-column:1/-1}
+#np-root .np-srv-new{border:2px solid #a5b4fc}
+#np-root .np-srv-new-body{display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px;align-items:start}
+#np-root .np-srv-qr{background:#fff;border-radius:18px;padding:12px;aspect-ratio:1;display:grid;place-items:center;border:1px solid var(--border)}
+#np-root .np-srv-qr svg{width:100%;height:auto;display:block}
+#np-root .np-srv-qr-none{color:#64748b;font-size:12.5px;text-align:center;padding:10px}
+#np-root .np-srv-steps ol{margin:0 0 16px;padding-inline-start:20px;font-size:14px;line-height:2}
+#np-root .np-srv-conf{background:#0f0d24;color:#d4d4f5;border-radius:14px;padding:12px 14px;font:12px/1.6 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all;text-align:left;margin:10px 0 0}
+#np-root .np-srv-tips{margin:10px 0 0;padding-inline-start:18px;font-size:13px;color:var(--muted);line-height:1.9}
+#np-root .np-res-list .np-srv-row{grid-template-columns:auto minmax(0,1.4fr) minmax(0,1fr) auto}
+@media (max-width:760px){#np-root .np-srv-new-body{grid-template-columns:1fr}#np-root .np-srv-qr{max-width:260px;margin:0 auto;width:100%}}
+@media (max-width:640px){#np-root .np-res-list .np-srv-row{grid-template-columns:auto minmax(0,1fr) auto}}

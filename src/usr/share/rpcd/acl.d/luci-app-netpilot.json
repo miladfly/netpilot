@@ -80,7 +80,7 @@
           "subscription_delete",
           "subscription_test",
           "link_import",
-          "server_peer_delete",
+          "server_peer_delete", "server_lan",
           "device_route"
         ],
         "netpilot_setup": [

@@ -16,10 +16,14 @@ COUNT="$(cat /etc/netpilot/next-peer 2>/dev/null || echo 2)"
 case "$COUNT" in ''|*[!0-9]*) echo 'ERROR: invalid peer counter'; exit 1;; esac
 [ "$COUNT" -ge 2 ] && [ "$COUNT" -le 254 ] || { echo 'ERROR: peer limit reached'; exit 1; }
 PRIVFILE="/etc/netpilot/clients/$COUNT.key"
-[ ! -e "$PRIVFILE" ] || { echo 'ERROR: duplicate client slot'; exit 1; }
-wg genkey > "$PRIVFILE"
 PUBFILE="/etc/netpilot/clients/$COUNT.pub"
+[ ! -e "$PRIVFILE" ] && [ ! -e "$PUBFILE" ] || { echo 'ERROR: duplicate client slot'; exit 1; }
+trap '[ "${DONE:-0}" = 1 ] || rm -f "$PRIVFILE" "$PUBFILE"' EXIT
+wg genkey > "$PRIVFILE"
 wg pubkey < "$PRIVFILE" > "$PUBFILE"
+CLIENT_PRIVATE="$(cat "$PRIVFILE")"
+# The router never needs the client private key again: it is shown once, then removed.
+rm -f "$PRIVFILE"
 PUBLIC="$(cat "$PUBFILE")"
 SERVERPUB="$(cat /etc/netpilot/wgserver.pub)"
 SERVER_ADDRESS="$(uci -q get network.wgserver.addresses || echo 10.91.0.1/24)"
@@ -36,10 +40,11 @@ uci commit network
 wg set wgserver peer "$PUBLIC" allowed-ips "$PREFIX.$COUNT/32" || { echo 'ERROR: server is not running';exit 1; }
 ubus call network reload '{}' >/dev/null
 echo $((COUNT+1)) > /etc/netpilot/next-peer
+DONE=1
 printf 'OK: Configuration generated\n'
 cat <<CONFIG
 [Interface]
-PrivateKey = $(cat "$PRIVFILE")
+PrivateKey = $CLIENT_PRIVATE
 Address = $PREFIX.$COUNT/32
 DNS = 1.1.1.1
 

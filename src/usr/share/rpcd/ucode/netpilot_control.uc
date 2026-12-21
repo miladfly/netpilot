@@ -129,7 +129,17 @@ function serverState(c){
  let live=run(['/usr/bin/wg','show','wgserver','latest-handshakes']),seen={};
  for(let ln in split(live,'\n')){let f=split(trim(ln),/[ \t]+/);if(length(f)>1)seen[f[0]]=+f[1];}
  c.foreach('network','wireguard_wgserver',p=>push(rows,{id:p['.name'],name:p.description||p['.name'],addresses:p.allowed_ips||[],last_handshake:seen[p.public_key]||0}));
- return {configured:configured,up:configured&&length(run(['/sbin/ip','link','show','dev','wgserver']))>0,port:c.get('network','wgserver','listen_port')||'51820',address:(c.get('network','wgserver','addresses')||['10.91.0.1/24'])[0],peers:rows};
+ return {configured:configured,up:configured&&length(run(['/sbin/ip','link','show','dev','wgserver']))>0,port:c.get('network','wgserver','listen_port')||'51820',address:(c.get('network','wgserver','addresses')||['10.91.0.1/24'])[0],lan_access:c.get('netpilot','main','server_lan_access')=='1',peers:rows};
+}
+function serverLan(a){
+ let c=uci.cursor(),on=!!a.enabled;
+ c.set('netpilot','main','server_lan_access',on?'1':'0');c.commit('netpilot');
+ // Same section server-init.sh manages, so a later re-init keeps the choice.
+ c.delete('firewall','netpilot_server_to_lan');
+ if(on){c.set('firewall','netpilot_server_to_lan','forwarding');c.set('firewall','netpilot_server_to_lan','src','netpilot_server');c.set('firewall','netpilot_server_to_lan','dest','lan');}
+ c.commit('firewall');
+ run(['/etc/init.d/firewall','reload']);
+ return reply(true,on?'کاربران VPN حالا به دستگاه‌های شبکه خانه دسترسی دارند.':'دسترسی کاربران VPN به شبکه خانه بسته شد؛ فقط اینترنت دارند.');
 }
 function serverPeerDelete(a){
  if(!valid(a.id,/^npwgserver_peer_[0-9]{1,3}$/,24))return reply(false,'شناسه کاربر نامعتبر');
@@ -332,6 +342,7 @@ return {netpilot_control:{
  subscription_delete:{args:{id:''},call:req=>subscriptionAction('delete',req.args)},
  subscription_test:{args:{id:'manual',connect:false,timeout:5},call:req=>subscriptionAction('test',req.args)},
  link_import:{args:{name:'',link:''},call:req=>subscriptionAction('link',req.args)},
+ server_lan:{args:{enabled:false},call:req=>serverLan(req.args)},
  server_peer_delete:{args:{id:''},call:req=>serverPeerDelete(req.args)},
  profile_rename:{args:{id:'',name:''},call:req=>profileRename(req.args)},
  bypass_save:{args:{payload:''},call:req=>bypassSave(req.args)},

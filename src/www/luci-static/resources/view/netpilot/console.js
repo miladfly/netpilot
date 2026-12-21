@@ -24,7 +24,7 @@ const next={};
 for (const [name,params] of Object.entries({status:[],profiles:[],public_ips:[],openvpn_import:['name','content'],openvpn_delete:['name']}))
  next[name]=rpc.declare({object:'netpilot_next',method:name,params});
 const manager={};
-for(const [name,params] of Object.entries({state:[],subscription_add:['name','url'],subscription_refresh:['id'],subscription_delete:['id'],subscription_test:['id','connect','timeout'],link_import:['name','link'],server_peer_delete:['id'],device_route:['ip','route','mac'],profile_rename:['id','name'],bypass_save:['payload'],bypass_country:['country'],bypass_engine:[],system_status:[],system_log:[],profile_save:['name','mode','payload'],profile_connect:['id'],profile_delete:['id'],profile_failover:['enabled','primary','backup','failures','interval','timeout','recovery','return_mode','probe_method','probe_target'],diagnostic:['route','method','host'],install:['engine'],openvpn:['name','username','password'],native:['kind','server','username','password','certificate'],awg:['content'],output:['device','ip'],failover:['enabled','primary','backup'],support:['action','admin','duration'],support_hub:['action','duration','autologin','url','token'],limits:['ip','mac','rate','quota']}))manager[name]=rpc.declare({object:'netpilot_control',method:name,params});
+for(const [name,params] of Object.entries({state:[],subscription_add:['name','url'],subscription_refresh:['id'],subscription_delete:['id'],subscription_test:['id','connect','timeout'],link_import:['name','link'],server_peer_delete:['id'],server_lan:['enabled'],device_route:['ip','route','mac'],profile_rename:['id','name'],bypass_save:['payload'],bypass_country:['country'],bypass_engine:[],system_status:[],system_log:[],profile_save:['name','mode','payload'],profile_connect:['id'],profile_delete:['id'],profile_failover:['enabled','primary','backup','failures','interval','timeout','recovery','return_mode','probe_method','probe_target'],diagnostic:['route','method','host'],install:['engine'],openvpn:['name','username','password'],native:['kind','server','username','password','certificate'],awg:['content'],output:['device','ip'],failover:['enabled','primary','backup'],support:['action','admin','duration'],support_hub:['action','duration','autologin','url','token'],limits:['ip','mac','rate','quota']}))manager[name]=rpc.declare({object:'netpilot_control',method:name,params});
 const setup={};
 for(const [name,params] of Object.entries({state:[],apply:['lan_ip','lan_mask','wan_proto','wan_ip','wan_mask','wan_gateway','wan_dns','pppoe_username','pppoe_password','hostname','timezone','password'],confirm:[],dns:['protect','servers'],backup:[],restore:['data'],health:[]}))setup[name]=rpc.declare({object:'netpilot_setup',method:name,params});
 let setupState={},healthResult=null,healthBusy=false,wizardStep=0;
@@ -867,28 +867,94 @@ function wifi(){
   radios.length?node('small','np-note','ذخیره تنظیمات، اتصال Wi-Fi همه دستگاه‌ها را چند ثانیه قطع می‌کند. اگر از طریق Wi-Fi به پنل وصلی، بعد از تغییر نام یا رمز با اطلاعات جدید دوباره وصل شو.'):null
  ]);
 }
-let peerResult='';
+/* VPN server (0.15): status, one form to add a user, the new config with a QR code, and the user list. */
+let peerResult='',peerName='',srvForm=null,srvBusy=false;
+function srvEndpoint(){
+ try{const v=localStorage.getItem('netpilot-srv-endpoint');if(v)return v;}catch(e){}
+ const w=setupState.wan?.status?.ip||((sys.wan?.ip&&sys.wan.ip!=='-')?sys.wan.ip:'');
+ return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(w)?'':w;
+}
+function srvQr(box,text){
+ if(!window.L||typeof L.require!=='function'){box.replaceChildren(node('small','np-srv-qr-none','کد QR در این نسخه LuCI در دسترس نیست؛ فایل را دانلود کن.'));return;}
+ L.require('uqr').then(u=>{
+  const svg=new DOMParser().parseFromString(u.renderSVG(text,{pixelSize:4,whiteColor:'white',blackColor:'#111'}),'image/svg+xml').documentElement;
+  if(svg.nodeName.toLowerCase()!=='svg')throw Error('bad svg');
+  svg.setAttribute('viewBox','0 0 '+svg.getAttribute('width')+' '+svg.getAttribute('height'));svg.removeAttribute('width');svg.removeAttribute('height');
+  box.replaceChildren(svg);
+ }).catch(()=>box.replaceChildren(node('small','np-srv-qr-none','برای کد QR بسته luci-lib-uqr را نصب کن؛ تا آن موقع فایل را دانلود کن.')));
+}
+function srvCreate(server){
+ const f=srvForm;if(srvBusy)return;
+ if(!/^[A-Za-z0-9_-]{1,30}$/.test(f.name))return info('نام کاربر فقط حروف انگلیسی، عدد، - و _ (حداکثر ۳۰).',true);
+ if(!/^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/.test(f.endpoint))return info('آدرس عمومی روتر (IP یا دامنه، بدون پورت) را وارد کن.',true);
+ srvBusy=true;draw();
+ (async()=>{
+  if(!server.configured){const init=await base.server();if(!init?.ok)throw Error(init?.message||'راه‌اندازی سرور ناموفق بود');}
+  const r=await base.add_peer(f.endpoint,f.name);if(!r?.ok)throw Error(r?.message||'ساخت کاربر ناموفق بود');
+  try{localStorage.setItem('netpilot-srv-endpoint',f.endpoint);}catch(e){}
+  peerResult=String(r.client_config||'').replace(/^OK:[^\n]*\n/,'');peerName=f.name;srvForm=null;
+  info('کاربر «'+f.name+'» ساخته شد.');await refresh(true);
+ })().catch(e=>info(e.message,true)).finally(()=>{srvBusy=false;draw();});
+}
 function vpnserver(){
- const server=controlState.server||{};
+ const server=controlState.server||{},peers=server.peers||[],now=Date.now()/1000;
+ const online=p=>p.last_handshake&&now-p.last_handshake<180;
+ const onCount=peers.filter(online).length,port=server.port||51820;
  return node('div','np-page',[
- heading('VPN Server','سرور WireGuard برای اتصال به شبکه؛ فعال‌سازی و کاربران در یک مسیر'),
- node('div','np-grid-three',[metric('پیکربندی سرور',server.configured?'ساخته شده':'هنوز ساخته نشده','UDP '+(server.port||51820),'info','⛨'),metric('رابط WireGuard',server.up?'فعال':'خاموش',server.address||'10.91.0.1/24','success','◇'),metric('کاربران سرور',(server.peers||[]).length,'کلید هر کاربر مستقل است','neutral','▣')]),
- card('راه‌اندازی سرور','UDP 51820 باید از اینترنت تا WAN این ماشین قابل دسترس باشد؛ برای تست محلی این شرط لازم نیست',[
- button(server.configured?'بررسی و فعال‌سازی مجدد سرور':'راه‌اندازی WireGuard Server',()=>execute(base.server), 'np-primary'),
- hint('در VMware پشت NAT باید UDP Port Forward تنظیم شود. داشتن IP عمومی یا Port Forward واقعی برای اتصال بیرون لازم است؛ صرف ساختن کاربر، دسترسی اینترنتی ایجاد نمی‌کند.')]),
- card('ساخت کاربر','اگر سرور هنوز ساخته نشده باشد، ابتدا راه‌اندازی می‌شود و سپس کاربر ساخته می‌شود',[
- field('نام کاربر','srv-peer-name','phone'),field('IP یا دامنه عمومی روتر؛ بدون پورت','srv-endpoint','vpn.example.com'),
- button(server.configured?'ساخت کانفیگ کاربر':'راه‌اندازی سرور و ساخت کاربر',()=>execute(async()=>{
-  if(!value('srv-peer-name')||!value('srv-endpoint'))return {ok:false,message:'نام کاربر و IP یا دامنه اتصال را وارد کنید.'};
-  if(!server.configured){let init=await base.server();if(!init.ok)return init;}
-  return base.add_peer(value('srv-endpoint'),value('srv-peer-name'));
- },[],r=>{peerResult=r.client_config||'';}),'np-primary'),
- peerResult?el('textarea',{readonly:true,rows:12,class:'np-peer-secret'},peerResult):null,
- peerResult?button('دانلود کانفیگ کاربر',()=>downloadText('WireGuard-'+(value('srv-peer-name')||'client')+'.conf',peerResult.replace(/^OK:[^\n]*\n/,'')),'np-primary'):null,
- peerResult?button('پاک کردن کانفیگ از صفحه',()=>{peerResult='';draw();},'np-light'):null]),
- card('کاربران سرور','حذف کاربر، کلید عمومی آن را از رابط جاری نیز حذف می‌کند',[
- ...(server.peers||[]).map(p=>node('div','np-profile-row',[node('strong','',p.name),node('span','np-mono',(p.addresses||[]).join(', ')),node('span','',p.last_handshake?'آخرین Handshake: '+new Date(p.last_handshake*1000).toLocaleString('fa-IR'):'هنوز Handshake ندارد'),button('حذف دسترسی',()=>{if(confirm('دسترسی '+p.name+' حذف شود؟'))execute(manager.server_peer_delete,[p.id]);},'np-outline-danger')]))
- ])]);
+  heading('VPN Server','از بیرون خانه، امن به اینترنت و شبکه خودت وصل شو',button('↻ تازه‌سازی',()=>refresh(true),'np-light')),
+  node('section','np-wan-hero np-srv-hero '+(server.up?'up':server.configured?'down':'off'),[
+   node('div','np-wan-state',[node('span','np-wan-dot',''),node('div','',[node('small','','سرور WireGuard'),
+    node('strong','',server.up?'فعال':server.configured?'متوقف':'راه‌اندازی نشده'),
+    node('p','',server.up?faNum(onCount)+' کاربر آنلاین از '+faNum(peers.length):server.configured?'سرور ساخته شده ولی رابط آن بالا نیست.':'با ساختن اولین کاربر، سرور خودکار راه‌اندازی می‌شود.')])]),
+   node('div','np-wan-facts',[
+    node('div','',[node('small','','پورت'),el('b',{dir:'ltr'},'UDP '+port)]),
+    node('div','',[node('small','','شبکه VPN'),el('b',{dir:'ltr'},server.address||'10.91.0.1/24')]),
+    node('div','',[node('small','','کاربران'),node('b','',faNum(peers.length))]),
+    node('div','',[node('small','','دسترسی کاربران'),node('b','',server.lan_access?'اینترنت + شبکه خانه':'فقط اینترنت')])]),
+   server.configured&&!server.up?node('div','np-srv-hero-act',[button('راه‌اندازی دوباره سرور',()=>execute(base.server),'np-light')]):null
+  ]),
+  peerResult?node('section','np-set-card np-srv-new',[
+   node('div','np-set-head',[node('span','np-set-ico','✅'),node('div','',[node('h3','','کانفیگ «'+peerName+'» آماده است'),node('p','','این کانفیگ فقط همین یک بار نمایش داده می‌شود؛ کلید خصوصی روی روتر نگه داشته نمی‌شود.')])]),
+   node('div','np-srv-new-body',[
+    (()=>{const box=node('div','np-srv-qr',[node('small','np-srv-qr-none','در حال ساخت QR…')]);setTimeout(()=>srvQr(box,peerResult),0);return box;})(),
+    node('div','np-srv-steps',[
+     node('ol','',[node('li','','برنامه WireGuard را روی گوشی یا کامپیوتر نصب کن.'),node('li','','در گوشی «Scan from QR code» را بزن و این کد را اسکن کن؛ در کامپیوتر فایل را دانلود و Import کن.'),node('li','','اتصال را روشن کن؛ وقتی وصل شد، در فهرست پایین «آنلاین» می‌شود.')]),
+     node('div','np-set-actions',[button('⬇ دانلود فایل',()=>downloadText('WireGuard-'+peerName+'.conf',peerResult),'np-primary'),
+      button('بستن',()=>{if(confirm('کانفیگ از صفحه پاک شود؟ دیگر قابل نمایش نیست.')){peerResult='';draw();}},'np-light')]),
+     el('details',{'class':'np-set-more'},[el('summary',{},'نمایش متن کانفیگ'),el('pre',{'class':'np-srv-conf',dir:'ltr'},peerResult)])])])
+  ]):null,
+  node('div','np-set-two',[
+   node('section','np-set-card',[
+    node('div','np-set-head',[node('span','np-set-ico','👤'),node('div','',[node('h3','','کاربر جدید'),node('p','','برای هر گوشی یا لپ‌تاپ یک کاربر جدا بساز تا بتوانی جدا قطعش کنی.')])]),
+    srvForm?node('div','',[
+     node('label','np-set-field',[node('span','','نام کاربر (انگلیسی)'),el('input',{'class':'np-input',dir:'ltr',placeholder:'ali-phone',maxlength:30,value:srvForm.name,input:e=>{srvForm.name=e.target.value;}})]),
+     node('label','np-set-field',[node('span','','آدرس عمومی روتر'),el('input',{'class':'np-input',dir:'ltr',placeholder:'vpn.example.com یا 5.120.44.17',value:srvForm.endpoint,input:e=>{srvForm.endpoint=e.target.value;}}),
+      node('small','','IP عمومی یا دامنه‌ای که از اینترنت به این روتر می‌رسد؛ بدون پورت. اگر IP عوض می‌شود از DDNS استفاده کن.')]),
+     node('div','np-set-actions',[el('button',{type:'button','class':'np-button np-primary',disabled:srvBusy,click:()=>srvCreate(server)},srvBusy?'در حال ساخت…':(server.configured?'ساخت کاربر':'راه‌اندازی سرور و ساخت کاربر')),button('انصراف',()=>{srvForm=null;draw();},'np-light')])
+    ]):button('＋ کاربر جدید',()=>{srvForm={name:'',endpoint:srvEndpoint()};draw();},'np-primary')
+   ]),
+   node('section','np-set-card',[
+    node('div','np-set-head',[node('span','np-set-ico','🏠'),node('div','',[node('h3','','دسترسی کاربران'),node('p','','کاربران همیشه از اینترنت روتر استفاده می‌کنند. دسترسی به دستگاه‌های خانه (NAS، پرینتر، دوربین) اختیاری است.')])]),
+    toggle('دسترسی به شبکه خانه','srv-lan',!!server.lan_access,on=>{if(on&&!confirm('کاربران VPN به همه دستگاه‌های شبکه خانه دسترسی پیدا می‌کنند. ادامه؟')){draw();return;}execute(manager.server_lan,[on]);},!server.configured),
+    !server.configured?node('small','np-dhcp-help','بعد از راه‌اندازی سرور فعال می‌شود.'):null,
+    el('details',{'class':'np-set-more'},[el('summary',{},'از بیرون وصل نمی‌شود؟'),
+     node('ul','np-srv-tips',[
+      node('li','','روتر باید IP عمومی داشته باشد. اگر IP روی WAN با 10. یا 192.168. یا 100.64 شروع می‌شود، پشت مودم یا CGNAT هستی.'),
+      el('li',{},['پشت مودم: در مودم پورت ',el('b',{dir:'ltr'},'UDP '+port),' را به IP روی WAN همین روتر Forward کن.']),
+      node('li','','در VMware، پورت را در NAT ماشین مجازی هم باز کن.'),
+      node('li','','اگر سرویس‌دهنده IP عمومی نمی‌دهد (CGNAT)، VPN Server از بیرون کار نمی‌کند؛ برای پشتیبانی از «پشتیبانی از راه دور» استفاده کن.')])])
+   ])
+  ]),
+  node('section','np-set-card',[
+   node('div','np-set-head',[node('span','np-set-ico','📋'),node('div','',[node('h3','','کاربران'),node('p','',peers.length?faNum(peers.length)+' کاربر · '+faNum(onCount)+' آنلاین':'هنوز کاربری ساخته نشده است.')])]),
+   peers.length?node('div','np-res-list',peers.map(p=>{const on=online(p);
+    return node('div','np-res-row np-srv-row',[node('span','np-res-dot'+(on?' on':''),''),
+     node('div','',[el('strong',{style:'unicode-bidi:isolate'},p.name),node('small','',on?'آنلاین':p.last_handshake?'آخرین اتصال '+ago(now-p.last_handshake):'هنوز وصل نشده')]),
+     el('b',{'class':'np-res-ip',dir:'ltr'},(p.addresses||[]).join(', ')||'—'),
+     node('div','np-res-actions',[el('button',{type:'button','class':'np-icon-btn danger',title:'حذف دسترسی',click:()=>{if(confirm('دسترسی «'+p.name+'» حذف شود؟ این دستگاه دیگر نمی‌تواند وصل شود.'))execute(manager.server_peer_delete,[p.id]);}},'🗑')])]);})):
+    node('div','np-wan-note','روی «کاربر جدید» بزن؛ در پایان یک کد QR می‌گیری که با برنامه WireGuard گوشی اسکن می‌شود.')
+  ])
+ ]);
 }
 function downloadText(name,text){const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 let hubState=null,hubBusy=false,hubPolled=0,hubDuration=3600,hubAuto=true;
@@ -1335,7 +1401,7 @@ return view.extend({
   if(setupState.ok&&!setupState.setup_done)current='setup';
   try{themePref=localStorage.getItem('netpilot-theme')||'light';if(['light','dark','auto'].indexOf(themePref)<0)themePref='light';theme=resolveTheme();try{window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(themePref==='auto'){theme=resolveTheme();draw();}});}catch(e){}if(localStorage.getItem('netpilot-font-schema')!=='0130'){localStorage.setItem('netpilot-font','iransans');localStorage.setItem('netpilot-font-schema','0130');}fontPreference=localStorage.getItem('netpilot-font')||'iransans';fontSizePreference=localStorage.getItem('netpilot-font-size')||'normal';}catch(e){}
   let fonts=document.createElement('link');fonts.rel='stylesheet';fonts.href=L.resource('netpilot/fonts.css')+'?v=0130';document.head.appendChild(fonts);
-  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0157';document.head.appendChild(link);}
+  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0158';document.head.appendChild(link);}
   let root=el('div',{id:'np-root',dir:'rtl','class':'np-shell light'},[]);
   requestAnimationFrame(draw);
   // No polling while the tab is hidden: each status call starts several processes on the router.
