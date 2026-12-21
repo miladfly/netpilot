@@ -167,3 +167,10 @@
 }
 @media(prefers-reduced-motion:reduce){#np-root .np-hero-ring{animation:none!important}#np-root .np-power{transition:none}}
 #np-root .np-num{direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums}
+/* Keep all 15 menu items visible on a 900px-high screen. */
+#np-root .np-sidebar{gap:8px}
+#np-root .np-nav{gap:1px}
+#np-root .np-sidebar .np-navitem{padding:5px 14px;line-height:1.65;min-height:0}
+#np-root .np-sidebar .np-nav-label{padding:6px 14px 0;line-height:1.6;margin-top:4px}
+#np-root .np-logo{padding-bottom:10px}
+#np-root .np-sidebar-bottom{padding-top:12px}
