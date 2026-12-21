@@ -592,3 +592,32 @@
 #np-root .np-res-list .np-srv-row{grid-template-columns:auto minmax(0,1.4fr) minmax(0,1fr) auto}
 @media (max-width:760px){#np-root .np-srv-new-body{grid-template-columns:1fr}#np-root .np-srv-qr{max-width:260px;margin:0 auto;width:100%}}
 @media (max-width:640px){#np-root .np-res-list .np-srv-row{grid-template-columns:auto minmax(0,1fr) auto}}
+
+/* Smart routing (0.15). */
+#np-root .np-route-steps{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;counter-reset:s}
+#np-root .np-route-steps.off{opacity:.6}
+#np-root .np-route-step{position:relative;font:inherit;color:inherit;text-align:right;background:var(--light);border:1px solid transparent;border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:6px;cursor:default}
+#np-root .np-route-step:not(:disabled){cursor:pointer}
+#np-root .np-route-step:not(:disabled):hover{border-color:#a5b4fc;background:var(--surface)}
+#np-root .np-route-step:not(.last)::after{content:'←';position:absolute;left:-12px;top:50%;transform:translateY(-50%);color:#a5b4fc;font-size:14px;z-index:1}
+#np-root .np-route-step.last{background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff}
+#np-root .np-route-step.last small{color:#e0e7ff}
+#np-root .np-route-n{position:absolute;top:10px;left:12px;font-size:11px;font-weight:700;color:var(--muted)}
+#np-root .np-route-step.last .np-route-n{color:#c7d2fe}
+#np-root .np-route-ico{font-size:22px}
+#np-root .np-route-step strong{display:block;font-size:14px}
+#np-root .np-route-step small{display:block;color:var(--muted);font-size:12px;line-height:1.6}
+#np-root .np-route-count{margin-top:auto;font-size:15px;color:var(--accent)}
+#np-root .np-route-input{height:auto;padding:10px 14px;resize:vertical;font-family:ui-monospace,Consolas,monospace}
+#np-root .np-route-iran{grid-template-columns:1fr 1fr}
+#np-root .np-res-list .np-route-row{grid-template-columns:auto minmax(0,1fr) auto}
+#np-root .np-route-badge{font-size:12px;font-weight:700;border-radius:99px;padding:4px 12px;white-space:nowrap}
+#np-root .np-route-badge.vpn{background:#ede9fe;color:#6d28d9}
+#np-root .np-route-badge.direct{background:#d1fae5;color:#047857}
+#np-root.dark .np-route-badge.vpn{background:#4c1d9533;color:#c4b5fd}
+#np-root.dark .np-route-badge.direct{background:#06574633;color:#6ee7b7}
+#np-root .np-route-row .np-res-ip{text-align:right}
+#np-root .np-set-card>.np-search{width:100%;margin-bottom:12px}
+@media (max-width:1100px){#np-root .np-route-steps{grid-template-columns:1fr}#np-root .np-route-step{flex-direction:row;align-items:center;padding-left:40px}#np-root .np-route-step:not(.last)::after{content:'↓';left:50%;top:auto;bottom:-13px;transform:none}#np-root .np-route-count{margin:0 auto 0 0}}
+#np-root .np-button:disabled,#np-root .np-icon-btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;filter:grayscale(.4)}
+#np-root .np-res-row small[dir=ltr]{text-align:right}

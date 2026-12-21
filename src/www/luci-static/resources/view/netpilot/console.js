@@ -746,28 +746,80 @@ function vpn(){
   body()
  ]);
 }
+/* Smart routing (0.15): the decision order as a picture, then manual rules, the Iran list and per-device choices. */
+let routeDraft={target:'',route:'vpn'},routeFilter='';
+function cidrOk(t){
+ const m=String(t).trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);
+ return !!m&&m.slice(1,5).every(x=>Number(x)<=255)&&(m[5]===undefined||(Number(m[5])>=8&&Number(m[5])<=32));
+}
+function routeAdd(){
+ const list=routeDraft.target.split(/[\s,]+/).filter(Boolean);
+ if(!list.length)return info('یک IP یا رنج وارد کن، مثل 8.8.8.8 یا 91.108.4.0/22.',true);
+ const bad=list.find(x=>!cidrOk(x));if(bad)return info('نامعتبر: '+bad+' (IPv4 یا CIDR با پیشوند ۸ تا ۳۲).',true);
+ if(list.length>16)return info('هر بار حداکثر ۱۶ مقصد.',true);
+ execute(async()=>{let last;for(const t of list){last=await plus.route_save(t,routeDraft.route);if(!last?.ok)return last;}
+  routeDraft.target='';return {ok:true,message:list.length>1?faNum(list.length)+' قانون اعمال شد.':last.message};},[]);
+}
 function routing(){
- const r=routeState.rules||[];
- return node('div','np-page',[heading('مسیریابی هوشمند','قوانین دستی مقصد IPv4/CIDR در کنار تفکیک ایران و خارج'),
- hint('فهرست ایران: '+(controlState.routing?.iran_count||0)+' رنج؛ آخرین دریافت: '+(controlState.routing?.iran_updated||'دریافت نشده')+'. قوانین مقصد IPv4/CIDR برای VPN فعال اعمال می‌شوند؛ پورت اختصاصی فایروال همیشه تمام مقصدها را از VPN می‌فرستد.','warn'),
- node('div','np-grid-two',[
- card('افزودن قانون IP','قانون دستی با مقصد واردشده تطبیق داده می‌شود',[
-  field('IP مقصد یا CIDR','route-target','مثلاً 8.8.8.8 یا 8.8.4.0/24'),
-  select('مسیر موردنظر','route-way',[['vpn','خروج از VPN فعال'],['direct','خروج مستقیم از WAN']],'vpn'),
-  button('ثبت و اعمال قانون',()=>execute(plus.route_save,[value('route-target'),value('route-way')]),'np-primary'),
-  hint('این قانون برای مقصد IP است، نه IP دستگاه. اعمال ممکن است لحظه‌ای رابط تونل را بازنشانی کند.')
- ]),
- card('سیاست فعال','قوانین دستی قبل از فهرست ایران اعمال می‌شوند',[
-  node('div','np-route-flow',[node('span','','مبدأ: شبکه LAN'),node('span','','→'),node('span','','قانون دستی'),node('span','','→'),node('span','','WAN / WG')]),
-  metric('حالت فعلی',modeNames[sys.mode]||'نامشخص','برای ثبت قانون، یک VPN انتخاب کن','info','⇆'),
-  button('به‌روزرسانی فهرست ایران',()=>execute(base.update_iran,[]),'np-light')
- ])]),
- card('قوانین ثبت‌شده','قوانین واقعی ذخیره‌شده در /etc/netpilot/manual4.rules',[
-  r.length?node('div','np-tablewrap',node('table','np-table',[
-   node('thead','',node('tr','',['مقصد','مسیر','عملیات'].map(x=>node('th','',x)))),
-   node('tbody','',r.map(x=>node('tr','',[node('td','np-mono',x.target),node('td','',x.route==='vpn'?'VPN فعال':'WAN مستقیم'),node('td','',button('حذف',()=>{if(confirm('قانون حذف شود؟'))execute(plus.route_delete,[x.target]);},'np-small np-outline-danger'))])))
-  ])):hint('هنوز قانون دستی تعریف نشده است.')
- ])]);}
+ const rules=routeState.rules||[],r=controlState.routing||{},t=controlState.tunnel||{},b=controlState.bypass||{};
+ const mode=controlState.active||sys.mode||'off',vpnOn=!['off','blocked'].includes(mode);
+ const devRoutes=controlState.device_routes||[],bypassN=(b.enabled?(b.services||[]).length+(b.countries||[]).length+(b.custom||[]).length:0);
+ const names=new Map([...(stats.leases||[])].map(l=>[l.ip,l.name]));
+ const shown=rules.filter(x=>!routeFilter||x.target.includes(routeFilter.trim()));
+ const step=(n,ico,title,sub,count,target,cls='')=>el('button',{type:'button','class':'np-route-step '+cls,click:target?()=>go(target):null,disabled:!target},[
+  node('span','np-route-n',faNum(n)),node('span','np-route-ico',ico),node('div','',[node('strong','',title),node('small','',sub)]),count!=null?node('b','np-route-count',count):null]);
+ return node('div','np-page',[
+  heading('مسیریابی هوشمند','تعیین می‌کند هر مقصد از VPN برود یا مستقیم از اینترنت خودت',button('↻ تازه‌سازی',()=>refresh(true),'np-light')),
+  node('section','np-set-card',[
+   node('div','np-set-head',[node('span','np-set-ico','🧭'),node('div','',[node('h3','','ترتیب تصمیم‌گیری'),
+    node('p','',vpnOn?'هر اتصال از بالا به پایین بررسی می‌شود؛ اولین موردی که بخورد، مسیر را تعیین می‌کند. VPN فعال: '+(t.name||modeNames[mode]||mode):'VPN خاموش است؛ الان همه ترافیک مستقیم از اینترنت می‌رود و این قوانین بعد از روشن کردن VPN اعمال می‌شوند.')])]),
+   node('div','np-route-steps'+(vpnOn?'':' off'),[
+    step(1,'💻','دستگاه‌های انتخابی','دستگاهی که «همیشه VPN» یا «همیشه مستقیم» شده',faNum(devRoutes.length),'devices'),
+    step(2,'✍','قوانین دستی','IP و رنج‌هایی که پایین همین صفحه تعریف می‌کنی',faNum(rules.length),null),
+    step(3,'↪','Bypass','سرویس‌ها، کشورها و دامنه‌هایی که مستقیم می‌روند',b.enabled?faNum(bypassN):'خاموش','bypass'),
+    step(4,'🇮🇷','ایران و شبکه داخلی','سایت‌های ایرانی و آدرس‌های داخلی مستقیم',faNum(r.iran_count||0)+' رنج',null),
+    step(5,'🛡','بقیه اینترنت','همه مقصدهای دیگر از VPN',null,null,'last')])
+  ]),
+  node('div','np-set-two',[
+   node('section','np-set-card',[
+    node('div','np-set-head',[node('span','np-set-ico','✍'),node('div','',[node('h3','','قانون جدید'),node('p','','برای یک سرور یا سرویس که باید حتماً از VPN یا حتماً مستقیم برود. برای سایت‌ها با نام دامنه از Bypass استفاده کن.')])]),
+    node('label','np-set-field',[node('span','','IP یا رنج مقصد'),el('textarea',{'class':'np-input np-route-input',dir:'ltr',rows:2,placeholder:'8.8.8.8\n91.108.4.0/22',input:e=>{routeDraft.target=e.target.value;}},routeDraft.target),
+     node('small','','چند مقصد را با فاصله یا خط جدید جدا کن. این مقصد است، نه IP دستگاه.')]),
+    node('div','np-set-label','از کجا برود؟'),
+    node('div','np-seg',[['vpn','🛡 از VPN'],['direct','🌐 مستقیم']].map(([v,l])=>el('button',{type:'button','class':'np-seg-item'+(routeDraft.route===v?' on':''),click:()=>{const ta=document.querySelector('.np-route-input');if(ta)routeDraft.target=ta.value;routeDraft.route=v;draw();}},l))),
+    node('div','np-set-actions',[el('button',{type:'button','class':'np-button np-primary',disabled:!vpnOn,title:vpnOn?'':'اول یک VPN وصل کن',click:routeAdd},'افزودن و اعمال')]),
+    !vpnOn?node('small','np-dhcp-help','برای افزودن قانون، اول یک VPN را در مرکز VPN وصل کن.'):null
+   ]),
+   node('section','np-set-card',[
+    node('div','np-set-head',[node('span','np-set-ico','🇮🇷'),node('div','',[node('h3','','فهرست IP ایران'),node('p','','سایت‌ها و سرویس‌های داخل ایران بدون VPN باز می‌شوند تا سریع‌تر باشند و مسدود نشوند.')])]),
+    node('div','np-set-facts np-route-iran',[
+     node('div','',[node('small','','رنج‌ها'),node('b','',faNum(r.iran_count||0))]),
+     node('div','',[node('small','','آخرین به‌روزرسانی'),el('b',{dir:'ltr'},r.iran_updated?String(r.iran_updated).slice(0,16):'—')])]),
+    !(r.iran_count>0)?node('div','np-set-alert','فهرست ایران خالی است؛ همه ترافیک (حتی سایت‌های ایرانی) از VPN می‌رود.'):null,
+    node('div','np-set-actions',[button('↻ به‌روزرسانی فهرست',()=>execute(base.update_iran,[]),'np-light')]),
+    node('small','np-dhcp-help','به‌روزرسانی رنج‌های خیلی بزرگ یا نامعتبر را رد می‌کند و فهرست قبلی را نگه می‌دارد.')
+   ])
+  ]),
+  node('section','np-set-card',[
+   node('div','np-set-head',[node('span','np-set-ico','📋'),node('div','',[node('h3','','قوانین دستی'),node('p','',rules.length?faNum(rules.length)+' قانون از حداکثر ۶۴':'هنوز قانونی تعریف نشده است.')])]),
+   rules.length>6?el('input',{'class':'np-search',type:'search',placeholder:'جستجوی IP…',value:routeFilter,input:e=>{routeFilter=e.target.value;const pos=e.target.selectionStart;draw();const i=document.querySelector('#np-root .np-search');if(i){i.focus();i.setSelectionRange(pos,pos);}}}):null,
+   rules.length?node('div','np-res-list',shown.map(x=>node('div','np-res-row np-route-row',[
+    node('span','np-route-badge '+x.route,x.route==='vpn'?'🛡 VPN':'🌐 مستقیم'),
+    el('b',{'class':'np-res-ip',dir:'ltr'},x.target),
+    node('div','np-res-actions',[
+     el('button',{type:'button','class':'np-icon-btn',title:x.route==='vpn'?'تغییر به مستقیم':'تغییر به VPN',disabled:!vpnOn,click:()=>execute(plus.route_save,[x.target,x.route==='vpn'?'direct':'vpn'])},'⇄'),
+     el('button',{type:'button','class':'np-icon-btn danger',title:'حذف',click:()=>{if(confirm('قانون '+x.target+' حذف شود؟'))execute(plus.route_delete,[x.target]);}},'🗑')])]))):
+    node('div','np-wan-note','مثال: IP سرور بازی را «از VPN» کن تا پینگ ثابت باشد، یا IP دوربین شرکت را «مستقیم» کن.')
+  ]),
+  devRoutes.length?node('section','np-set-card',[
+   node('div','np-set-head',[node('span','np-set-ico','💻'),node('div','',[node('h3','','دستگاه‌های با مسیر ثابت'),node('p','','این دستگاه‌ها قانون‌های بالا را نادیده می‌گیرند. تغییرش در صفحه دستگاه‌ها است.')])]),
+   node('div','np-res-list',devRoutes.map(d=>node('div','np-res-row np-route-row',[
+    node('span','np-route-badge '+d.route,d.route==='vpn'?'🛡 همیشه VPN':'🌐 همیشه مستقیم'),
+    node('div','',[node('strong','',names.get(d.ip)||'دستگاه'),el('small',{dir:'ltr'},d.ip)]),
+    button('تغییر',()=>go('devices'),'np-small np-light')])))
+  ]):null
+ ]);
+}
 /* Internet / WAN (0.15): live status first, then one form for the chosen connection type. */
 let wanDraft=null,wanBusy=false;
 function wanTypes(){return [
@@ -1401,7 +1453,7 @@ return view.extend({
   if(setupState.ok&&!setupState.setup_done)current='setup';
   try{themePref=localStorage.getItem('netpilot-theme')||'light';if(['light','dark','auto'].indexOf(themePref)<0)themePref='light';theme=resolveTheme();try{window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(themePref==='auto'){theme=resolveTheme();draw();}});}catch(e){}if(localStorage.getItem('netpilot-font-schema')!=='0130'){localStorage.setItem('netpilot-font','iransans');localStorage.setItem('netpilot-font-schema','0130');}fontPreference=localStorage.getItem('netpilot-font')||'iransans';fontSizePreference=localStorage.getItem('netpilot-font-size')||'normal';}catch(e){}
   let fonts=document.createElement('link');fonts.rel='stylesheet';fonts.href=L.resource('netpilot/fonts.css')+'?v=0130';document.head.appendChild(fonts);
-  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0158';document.head.appendChild(link);}
+  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0159';document.head.appendChild(link);}
   let root=el('div',{id:'np-root',dir:'rtl','class':'np-shell light'},[]);
   requestAnimationFrame(draw);
   // No polling while the tab is hidden: each status call starts several processes on the router.
