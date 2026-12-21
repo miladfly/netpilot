@@ -38,10 +38,11 @@ function remove(id){
  c.delete('netpilot',id);c.commit('netpilot');fs.unlink(DIR+'/'+id+'.json');fs.unlink(DIR+'/'+id+'.report');return {ok:true,message:'اشتراک و کانفیگ‌های غیرفعال آن حذف شدند.'};
 }
 function testConfig(id){
- if(id!='manual')load(id);
- let profiles=[];c.foreach('netpilot','vpn_profile',p=>{if((p.subscription||'manual')==id&&p.obsolete!='1')push(profiles,p);});
+ if(id!='manual'&&id!='all')load(id);
+ let profiles=[];c.foreach('netpilot','vpn_profile',p=>{if((id=='all'||(p.subscription||'manual')==id)&&p.obsolete!='1')push(profiles,p);});
  let cfg={log:{loglevel:'none'},inbounds:[],outbounds:[],routing:{rules:[]}},targets=[];
  for(let p in profiles){let record=read('/etc/netpilot/profiles/'+p['.name']+'.json');if(record?.config?.engine!='xray')continue;
+  if(length(targets)>=128)break;
   let port=41000+length(targets),tag='node_'+p['.name'],inbound='in_'+p['.name'],out=record.config.xray.outbounds[0];out.tag=tag;
   push(cfg.inbounds,{tag:inbound,listen:'127.0.0.1',port:port,protocol:'socks',settings:{auth:'noauth',udp:false}});push(cfg.outbounds,out);push(cfg.routing.rules,{type:'field',inboundTag:[inbound],outboundTag:tag});push(targets,{id:p['.name'],port:port,name:p.name});
  }
@@ -50,14 +51,34 @@ function testConfig(id){
  let old=fs.glob(RUN+'/result-p*.json')||[];for(let file in old)fs.unlink(file);
  write(RUN+'/status.json',{group:id,status:'running',total:length(targets),started:time(),pid:+ARGV[2]||0});return {ok:true,total:length(targets)};
 }
+// Each config is probed twice; a lost probe costs 1000 ms so a flaky fast server
+// does not beat a steady one.
+function score(r){return r&&r.passed?(+r.ms||0)+1000*(+r.loss||0):null;}
+function results(){let out={};for(let file in fs.glob(RUN+'/result-p*.json')||[]){let r=read(file);if(r&&r.id)out[r.id]=r;}return out;}
 function finish(){
- let status=read(RUN+'/status.json')||{},results=[],best=null;
- for(let file in fs.glob(RUN+'/result-p*.json')||[]){let r=read(file);if(!r)continue;push(results,r);if(r.passed&&(!best||r.ms<best.ms))best=r;}
- status.status='done';status.finished=time();status.completed=length(results);status.best=best?best.id:'';write(RUN+'/status.json',status);
+ let status=read(RUN+'/status.json')||{},all=results(),best=null;
+ for(let id in all){let r=all[id];if(r.passed&&(!best||score(r)<score(best)))best=r;}
+ status.status='done';status.finished=time();status.completed=length(keys(all));status.best=best?best.id:'';status.best_ms=best?+best.ms:0;write(RUN+'/status.json',status);
  return {ok:true,best:status.best};
+}
+function fail(){let status=read(RUN+'/status.json')||{};if(status.status=='running'){status.status='error';status.finished=time();write(RUN+'/status.json',status);}return {ok:true};}
+// Auto-best: keep the current server unless another is clearly better.
+function decide(margin){
+ margin=+margin;if(margin!=int(margin)||margin<0||margin>2000)margin=150;
+ let all=results(),best=null;for(let id in all){let r=all[id];if(r.passed&&(!best||score(r)<score(best)))best=r;}
+ let mode=c.get('netpilot','main','proxy_mode')||'off',active=c.get('netpilot','main','active_profile')||'',cur=all[active];
+ let out={best:best?best.id:'',best_ms:best?+best.ms:0,active:active,active_ms:cur&&cur.passed?+cur.ms:0,active_ok:!!(cur&&cur.passed),passed:length(filter(values(all),r=>r.passed)),tested:length(keys(all))};
+ if(!best)out.action='none';
+ else if(c.get('netpilot','failover','enabled')=='1')out.action='failover';
+ else if(mode=='off')out.action='idle';
+ else if(mode!='blocked'&&!cur)out.action='other';
+ else if(active==best.id)out.action='kept';
+ else if(cur&&cur.passed&&score(cur)<=score(best)+margin)out.action='kept';
+ else out.action='switch';
+ return out;
 }
 try{
  let action=ARGV[0],arg=ARGV[1],result;
- if(action=='add')result=add(read(arg));else if(action=='refresh')result=refresh(arg);else if(action=='delete')result=remove(arg);else if(action=='test-config')result=testConfig(arg);else if(action=='finish')result=finish();else die('Invalid subscription operation');
+ if(action=='add')result=add(read(arg));else if(action=='refresh')result=refresh(arg);else if(action=='delete')result=remove(arg);else if(action=='test-config')result=testConfig(arg);else if(action=='finish')result=finish();else if(action=='fail')result=fail();else if(action=='decide')result=decide(arg);else die('Invalid subscription operation');
  print(sprintf('%J',result)+'\n');
 }catch(e){print(sprintf('%J',{ok:false,message:''+e})+'\n');exit(1);}

@@ -79,6 +79,7 @@
           "subscription_refresh",
           "subscription_delete",
           "subscription_test",
+          "autobest_save", "autobest_run",
           "link_import",
           "server_peer_delete", "server_lan",
           "device_route"

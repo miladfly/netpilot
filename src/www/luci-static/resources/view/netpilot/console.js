@@ -24,7 +24,7 @@ const next={};
 for (const [name,params] of Object.entries({status:[],profiles:[],public_ips:[],openvpn_import:['name','content'],openvpn_delete:['name']}))
  next[name]=rpc.declare({object:'netpilot_next',method:name,params});
 const manager={};
-for(const [name,params] of Object.entries({state:[],subscription_add:['name','url'],subscription_refresh:['id'],subscription_delete:['id'],subscription_test:['id','connect','timeout'],link_import:['name','link'],server_peer_delete:['id'],server_lan:['enabled'],device_route:['ip','route','mac'],profile_rename:['id','name'],bypass_save:['payload'],bypass_country:['country'],bypass_engine:[],system_status:[],system_log:[],profile_save:['name','mode','payload'],profile_connect:['id'],profile_delete:['id'],profile_failover:['enabled','primary','backup','failures','interval','timeout','recovery','return_mode','probe_method','probe_target'],diagnostic:['route','method','host'],install:['engine'],openvpn:['name','username','password'],native:['kind','server','username','password','certificate'],awg:['content'],output:['device','ip'],failover:['enabled','primary','backup'],support:['action','admin','duration'],support_hub:['action','duration','autologin','url','token'],limits:['ip','mac','rate','quota']}))manager[name]=rpc.declare({object:'netpilot_control',method:name,params});
+for(const [name,params] of Object.entries({state:[],subscription_add:['name','url'],subscription_refresh:['id'],subscription_delete:['id'],subscription_test:['id','connect','timeout'],autobest_save:['enabled','interval','group','margin','timeout','refresh_hours','on_failure'],autobest_run:[],link_import:['name','link'],server_peer_delete:['id'],server_lan:['enabled'],device_route:['ip','route','mac'],profile_rename:['id','name'],bypass_save:['payload'],bypass_country:['country'],bypass_engine:[],system_status:[],system_log:[],profile_save:['name','mode','payload'],profile_connect:['id'],profile_delete:['id'],profile_failover:['enabled','primary','backup','failures','interval','timeout','recovery','return_mode','probe_method','probe_target'],diagnostic:['route','method','host'],install:['engine'],openvpn:['name','username','password'],native:['kind','server','username','password','certificate'],awg:['content'],output:['device','ip'],failover:['enabled','primary','backup'],support:['action','admin','duration'],support_hub:['action','duration','autologin','url','token'],limits:['ip','mac','rate','quota']}))manager[name]=rpc.declare({object:'netpilot_control',method:name,params});
 const setup={};
 for(const [name,params] of Object.entries({state:[],apply:['lan_ip','lan_mask','wan_proto','wan_ip','wan_mask','wan_gateway','wan_dns','pppoe_username','pppoe_password','hostname','timezone','password'],confirm:[],dns:['protect','servers'],backup:[],restore:['data'],health:[]}))setup[name]=rpc.declare({object:'netpilot_setup',method:name,params});
 let setupState={},healthResult=null,healthBusy=false,wizardStep=0;
@@ -552,6 +552,68 @@ function importBasicProxyLink(link){
  }
  return result.kind;
 }
+/* 0.15 auto-best: pick the best subscription server on a schedule. */
+let abDraft=null,abEdit=false;
+const abIntervals=[[10,'۱۰ دقیقه'],[15,'۱۵ دقیقه'],[30,'۳۰ دقیقه'],[60,'۱ ساعت'],[180,'۳ ساعت'],[360,'۶ ساعت'],[720,'۱۲ ساعت'],[1440,'۲۴ ساعت']];
+const abMargins=[[300,'محتاط','فقط اگر خیلی سریع‌تر بود'],[150,'متعادل','پیشنهادی'],[50,'حساس','حتی با کمی بهتر بودن']];
+const abRefresh=[[0,'خاموش'],[6,'هر ۶ ساعت'],[12,'هر ۱۲ ساعت'],[24,'روزانه']];
+function abSaved(){const a=controlState.autobest||{};return {enabled:!!a.enabled,interval:a.interval||60,group:a.group||'all',margin:a.margin??150,timeout:a.timeout||5,refresh_hours:a.refresh_hours||0,on_failure:a.on_failure!==false};}
+function abKey(d){return JSON.stringify([d.enabled,d.interval,d.group,d.margin,d.timeout,d.refresh_hours,d.on_failure]);}
+function abSave(d){execute(manager.autobest_save,[d.enabled,d.interval,d.group,d.margin,d.timeout,d.refresh_hours,d.on_failure],()=>{abDraft=null;abEdit=false;});}
+function abName(id){const p=(controlState.profiles||[]).find(x=>x.id===id);return p?((profileFlag(p.name)?profileFlag(p.name)+' ':'')+plainName(p.name)):'سرور حذف‌شده';}
+function abLabel(m){return (abIntervals.find(x=>x[0]===m)||[0,faNum(m)+' دقیقه'])[1];}
+function abEntry(h){
+ const ms=v=>v?el('span',{dir:'ltr',class:'np-num'},faNum(v)+' ms'):'';
+ const tone={switch:'good',kept:'',idle:'',none:'bad',failover:'warn',other:'',error:'bad',switch_failed:'bad'}[h.action]||'';
+ const chip={switch:'عوض شد',kept:'ماند',idle:'فقط سنجش',none:'سالمی نبود',failover:'Failover روشن',other:'VPN دیگر',error:'ناموفق',switch_failed:'اتصال نشد'}[h.action]||h.action;
+ const text=h.action==='switch'?[h.active?['از ',el('bdi',{},abName(h.active)),h.active_ok?[' (',ms(h.active_ms),')']:' (قطع شده)',' به ']:'به ',node('b','',el('bdi',{},abName(h.best))),' ',ms(h.best_ms)]
+  :h.action==='kept'?[node('b','',el('bdi',{},abName(h.active))),h.active===h.best?' همچنان سریع‌ترین است':' به‌اندازه کافی خوب است',h.active_ms?[' · ',ms(h.active_ms)]:'']
+  :h.action==='idle'?['VPN خاموش است؛ سریع‌ترین: ',node('b','',el('bdi',{},abName(h.best))),' ',ms(h.best_ms)]
+  :h.action==='none'?['هیچ سروری در سنجش جواب نداد؛ اتصال فعلی دست نخورد.']
+  :h.action==='failover'?['Failover روشن است؛ فقط سنجیده شد.']
+  :h.action==='other'?['VPN فعلی از نوع دیگری است؛ عوض نشد.']
+  :h.action==='switch_failed'?['اتصال به ',node('b','',el('bdi',{},abName(h.best))),' انجام نشد.']:['سنجش کامل نشد.'];
+ const why=h.reason==='down'?'سرور قطع شد':h.reason==='manual'?'دستی':'';
+ return node('li','np-ab-item '+tone,[node('span','np-ab-dot',''),node('div','np-ab-text',[node('span','',text),node('small','',[ago(Date.now()/1000-h.time),h.tested?' · '+faNum(h.passed||0)+' سالم از '+faNum(h.tested):null,why?' · '+why:null])]),node('span','np-ab-chip '+tone,chip)]);
+}
+function autobestCard(){
+ const a=controlState.autobest||{},saved=abSaved(),d=abDraft||saved,dirty=abDraft&&abKey(abDraft)!==abKey(saved),hist=a.history||[];
+ const groups=controlState.subscriptions?.groups||[],set=(k,v)=>{abDraft={...d,[k]:v};draw();};
+ const seg=(items,cur,k)=>node('div','np-seg np-ab-seg',items.map(([v,l])=>el('button',{type:'button','class':'np-seg-item'+(cur===v?' on':''),click:()=>set(k,v)},l)));
+ const xray=controlState.subscriptions?.xray_installed!==false;
+ const last=hist[0],next=a.next?Math.max(0,a.next-Date.now()/1000):null;
+ const sub=!saved.enabled?'در فاصله‌ای که تعیین می‌کنی همه سرورها را می‌سنجد و به سریع‌ترین وصل می‌شود'
+  :a.running?'در حال سنجش سرورها…':'هر '+abLabel(saved.interval)+(next!=null?' · بررسی بعدی '+(next<60?'تا یک دقیقه دیگر':ago(next).replace('پیش','دیگر')):'');
+ return node('section','np-panel np-ab'+(saved.enabled?' on':''),[
+  node('div','np-ab-head',[
+   node('span','np-ab-ico','⚡'),
+   node('div','np-ab-title',[node('h3','','انتخاب خودکار بهترین سرور'),node('small','',sub)]),
+   el('label',{class:'np-toggle-row np-ab-switch'},[el('input',{type:'checkbox',checked:d.enabled,disabled:!xray,'aria-label':'انتخاب خودکار',change:e=>set('enabled',e.target.checked)}),node('span','np-toggle-track',[])])]),
+  !xray?hint('برای این قابلیت موتور Xray باید نصب باشد.','warn'):null,
+  saved.enabled&&last?node('div','np-ab-now',[
+   node('div','',[node('small','','سرور انتخاب‌شده'),node('strong','',abName(last.action==='switch'?last.best:(last.active||last.best)))]),
+   node('div','',[node('small','','آخرین بررسی'),node('strong','',ago(Date.now()/1000-last.time))]),
+   node('div','',[node('small','','سرورهای سالم'),node('strong','',faNum(last.passed||0)+' از '+faNum(last.tested||0))])]):null,
+  saved.enabled&&d.enabled&&!abEdit&&!dirty?node('div','np-ab-summary',[
+   node('div','np-ab-tags',[['⏱','هر '+abLabel(saved.interval)],['🎯',saved.group==='all'?'همه سرورها':saved.group==='manual'?'لینک‌های تکی':((groups.find(g=>g.id===saved.group)||{}).name||'یک اشتراک')],['⚖',(abMargins.find(m=>m[0]===saved.margin)||abMargins[1])[1]],saved.on_failure?['⚡','قطعی ← تعویض فوری']:null,saved.refresh_hours?['⟳','اشتراک '+(abRefresh.find(r=>r[0]===saved.refresh_hours)||[0,''])[1]]:null].filter(Boolean).map(([i,t])=>node('span','np-ab-tag',[node('i','',i),t]))),
+   button('✎ تغییر تنظیمات',()=>{abEdit=true;draw();},'np-small np-ghost')]):null,
+  d.enabled&&(abEdit||dirty||!saved.enabled)?node('div','np-ab-form',[
+   node('div','np-ab-field',[node('label','','هر چند وقت بررسی شود؟'),node('div','np-chips',abIntervals.map(([v,l])=>el('button',{type:'button',class:'np-chip'+(d.interval===v?' on':''),click:()=>set('interval',v)},l)))]),
+   groups.length?node('div','np-ab-field',[node('label','','از بین کدام سرورها؟'),seg([['all','همه'],...groups.map(g=>[g.id,g.name])],d.group,'group')]):null,
+   node('div','np-ab-field',[node('label','','چه وقت عوض شود؟'),node('div','np-ab-margin',abMargins.map(([v,l,s])=>el('button',{type:'button',class:'np-pref'+(d.margin===v?' on':''),click:()=>set('margin',v)},[node('b','',l),node('small','',s)])))]),
+   toggle('اگر سرور فعلی قطع شد، فوراً عوض شود','ab-failure',d.on_failure,v=>set('on_failure',v)),
+   groups.length?node('div','np-ab-field',[node('label','','دریافت دوباره کانفیگ‌های اشتراک'),seg(abRefresh,d.refresh_hours,'refresh_hours')]):null,
+   el('details',{'class':'np-set-more'},[el('summary',{},'تنظیمات پیشرفته'),
+    node('div','np-ab-field',[node('label','','مهلت هر سرور در سنجش'),seg([[3,'۳ ثانیه'],[5,'۵ ثانیه'],[8,'۸ ثانیه'],[12,'۱۲ ثانیه']],d.timeout,'timeout')]),
+    node('small','np-note','هر سرور دو بار با اتصال HTTPS واقعی و یک موتور جدا سنجیده می‌شود؛ اتصال فعلی در این مدت دست نمی‌خورد. اگر VPN را خاموش کرده باشی، فقط سنجش انجام می‌شود و چیزی وصل نمی‌شود. اگر دستی به سرور کندتری وصل شوی، در بررسی بعدی ممکن است عوض شود. فقط سرورهای Xray (لینک و اشتراک) سنجیده می‌شوند؛ WireGuard، OpenVPN و بقیه دست نمی‌خورند.')])]):null,
+  d.enabled&&!saved.enabled&&controlState.failover?.enabled?hint('با روشن کردن این قابلیت، Failover خاموش می‌شود؛ این دو با هم کار نمی‌کنند.','warn'):null,
+  node('div','np-ab-actions',[
+   dirty?button(d.enabled&&!saved.enabled?'روشن کردن':'ذخیره تغییرات',()=>abSave(d),'np-primary'):null,
+   dirty||abEdit?button('انصراف',()=>{abDraft=null;abEdit=false;draw();},'np-ghost'):null,
+   saved.enabled&&!dirty?button(a.running?'در حال سنجش…':'⟳ سنجش و انتخاب الان',()=>execute(manager.autobest_run,[]),'np-light'+(a.running?' disabled':'')):null]),
+  hist.length?el('details',{'class':'np-ab-history',open:saved.enabled},[el('summary',{},'تاریخچه ('+faNum(hist.length)+')'),node('ul','np-ab-list',hist.slice(0,8).map(abEntry))]):null
+ ]);
+}
 function subscriptionPanel(){
  const sub=controlState.subscriptions||{},groups=sub.groups||[],job=sub.test||{},results=sub.results||{};
  const all=(controlState.profiles||[]).filter(p=>!p.obsolete),timeout=()=>Number(value('sub-timeout')||5);
@@ -582,6 +644,7 @@ function subscriptionPanel(){
  };
  const manual=all.some(p=>!p.subscription&&p.engine==='xray');
  return node('div','np-subscriptions',[
+  autobestCard(),
   node('section','np-panel',[
    node('div','np-panel-head',[node('div','',[node('h3','','افزودن اشتراک'),node('small','','لینک HTTPS اشتراک را بچسبان؛ کانفیگ‌ها خودکار دریافت می‌شوند')])]),
    node('div','np-sub-add',[field('نام','sub-name','اشتراک من'),field('لینک اشتراک','sub-url','https://…','password'),button('افزودن',()=>execute(manager.subscription_add,[value('sub-name'),value('sub-url')],()=>{setField('sub-url','');}),'np-primary')]),
@@ -616,6 +679,7 @@ function vpnStrip(){
   node('div','np-vstrip-main',[node('strong','',active?plainName(t.name||'VPN'):modeNames[mode]),
    node('small','',healthy?[modeNames[mode]||t.protocol,t.handshake_age!=null?'Handshake '+ago(t.handshake_age):'آزمون HTTPS موفق'].join(' · '):active?'اتصال هنوز تأیید نشده':mode==='blocked'?'ترافیک خارجی تا اتصال دوباره مسدود است':'هیچ سروری وصل نیست')]),
   active?node('div','np-vstrip-stats',[node('span','',['↓ ',node('b','np-num',fmtBytes(t.rx||0))]),node('span','',['↑ ',node('b','np-num',fmtBytes(t.tx||0))])]):null,
+  controlState.autobest?.enabled?el('button',{type:'button',class:'np-ab-badge',title:'انتخاب خودکار بهترین سرور روشن است',click:()=>{vpnTab='subs';draw();}},'⚡ انتخاب خودکار'):null,
   active?button('قطع',()=>connectProfile(''),'np-small np-outline-danger'):null
  ]);
 }
@@ -711,6 +775,7 @@ function failoverTab(){
  return node('section','np-panel',[
   node('div','np-panel-head',[node('div','',[node('h3','','Failover خودکار'),node('small','','اگر سرور اصلی قطع شود، پشتیبان خودکار وصل می‌شود')]),node('span','np-pill '+(fail.enabled?'good':''),fail.enabled?'روشن':'خاموش')]),
   opts.length<2?hint('برای Failover دست‌کم دو سرور لازم است.','warn'):null,
+  controlState.autobest?.enabled&&!fail.enabled?hint('«انتخاب خودکار بهترین سرور» روشن است. روشن کردن Failover آن را خاموش می‌کند.','warn'):null,
   node('div','np-fo-pair',[select('سرور اصلی','fo-primary',opts,fail.profile_order?.[0]),node('span','np-fo-arrow','←'),select('سرور پشتیبان','fo-backup',opts,fail.profile_order?.[1]||(controlState.profiles||[])[1]?.id)]),
   node('div','np-fo-stats',[node('div','',[node('small','','شکست‌های پی‌درپی'),node('b','',String(fail.failures||0))]),node('div','',[node('small','','آخرین جابه‌جایی'),node('b','',fail.last_switch||'ثبت نشده')])]),
   el('details',{'class':'np-more'},[el('summary',{},'تنظیمات پیشرفته'),
@@ -1519,7 +1584,7 @@ return view.extend({
   if(setupState.ok&&!setupState.setup_done)current='setup';
   try{themePref=localStorage.getItem('netpilot-theme')||'light';if(['light','dark','auto'].indexOf(themePref)<0)themePref='light';theme=resolveTheme();try{window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(themePref==='auto'){theme=resolveTheme();draw();}});}catch(e){}if(localStorage.getItem('netpilot-font-schema')!=='0130'){localStorage.setItem('netpilot-font','iransans');localStorage.setItem('netpilot-font-schema','0130');}fontPreference=localStorage.getItem('netpilot-font')||'iransans';fontSizePreference=localStorage.getItem('netpilot-font-size')||'normal';}catch(e){}
   let fonts=document.createElement('link');fonts.rel='stylesheet';fonts.href=L.resource('netpilot/fonts.css')+'?v=0130';document.head.appendChild(fonts);
-  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0161';document.head.appendChild(link);}
+  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0162';document.head.appendChild(link);}
   let root=el('div',{id:'np-root',dir:'rtl','class':'np-shell light'},[]);
   requestAnimationFrame(draw);
   // No polling while the tab is hidden: each status call starts several processes on the router.

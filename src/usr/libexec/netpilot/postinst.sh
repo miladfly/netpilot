@@ -24,6 +24,7 @@ chmod 755 /etc/init.d/netpilot* /usr/sbin/netpilot-setup 2>/dev/null || true
 uci -q get netpilot.main >/dev/null || uci set netpilot.main=settings
 uci -q get netpilot.main.proxy_mode >/dev/null || uci set netpilot.main.proxy_mode=off
 uci -q get netpilot.failover >/dev/null || { uci set netpilot.failover=failover; uci set netpilot.failover.enabled=0; }
+uci -q get netpilot.autobest >/dev/null || { uci set netpilot.autobest=autobest; uci set netpilot.autobest.enabled=0; }
 uci -q get netpilot.bypass >/dev/null || { uci set netpilot.bypass=bypass; uci set netpilot.bypass.enabled=0; }
 if ! uci -q get netpilot.dns >/dev/null; then
  uci set netpilot.dns=dns
@@ -42,8 +43,9 @@ ucode /usr/libexec/netpilot/profiles.uc migrate >/dev/null 2>&1 || true
 #  netpilot       re-applies the selected mode after boot
 #  controller     health probes, route repair, accounting and support expiry
 #  failover       profile failover worker (idle while failover is disabled)
+#  autobest       picks the best subscription server on a schedule (idle while off)
 #  support-guard  revokes timed remote support on every boot
-SERVICES='netpilot-boot-guard netpilot netpilot-controller netpilot-failover netpilot-support-guard'
+SERVICES='netpilot-boot-guard netpilot netpilot-controller netpilot-failover netpilot-autobest netpilot-support-guard'
 for extra in ${NP_TARGET_SERVICES:-}; do SERVICES="$SERVICES $extra"; done
 for service in $SERVICES; do
  [ -x "/etc/init.d/$service" ] || continue
@@ -63,7 +65,7 @@ fi
 chmod 644 /etc/profile.d/netpilot-setup.sh 2>/dev/null || true
 
 if [ "$MODE" != --image ]; then
- for service in netpilot-controller netpilot-failover ${NP_TARGET_SERVICES:-}; do
+ for service in netpilot-controller netpilot-failover netpilot-autobest ${NP_TARGET_SERVICES:-}; do
   [ -x "/etc/init.d/$service" ] || continue
   "/etc/init.d/$service" restart >/dev/null 2>&1 || true
  done

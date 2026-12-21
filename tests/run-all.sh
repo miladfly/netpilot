@@ -5,6 +5,7 @@
 #
 # Needs: busybox, shellcheck, ucode, nft, node, jq, python3, qemu-img, xmllint,
 # and for the remote support test openssh-server, dropbear-bin and curl.
+# The Xray test needs xray in PATH (or $XRAY) and is skipped without it.
 # nft -c needs CAP_NET_ADMIN, so run as root (CI uses sudo).
 set -u
 cd "$(dirname "$0")/.."
@@ -45,6 +46,9 @@ sh tests/apply-mode.test.sh || FAIL=1
 
 step 'setup module (validation, backup, restore)'
 sh tests/setup-module.test.sh || FAIL=1
+
+step 'Xray links, subscription test and auto-best (real Xray)'
+sh tests/xray.test.sh || FAIL=1
 
 step 'support hub (Python syntax)'
 python3 -m py_compile hub/netpilot-hub.py && echo '  done' || bad hub/netpilot-hub.py

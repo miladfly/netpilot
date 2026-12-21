@@ -30,6 +30,12 @@ jobs:
           sudo cmake --install /tmp/ucode/build
           sudo ldconfig
 
+      - name: Install Xray
+        run: |
+          curl -fsSL -o /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
+          sudo unzip -o /tmp/xray.zip xray -d /usr/local/bin
+          xray version
+
       - name: Run checks
         # nft -c needs CAP_NET_ADMIN.
         run: sudo -E env "PATH=$PATH" sh tests/run-all.sh

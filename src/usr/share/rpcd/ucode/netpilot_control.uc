@@ -107,7 +107,7 @@ function profileFailover(a) {
  if(values.failures<1||values.failures>20||values.interval<5||values.interval>300||values.timeout<2||values.timeout>15||values.recovery<10||values.recovery>3600)return reply(false,'محدوده سیاست Failover نامعتبر است.');
  let ret=a.return_mode||'auto',method=a.probe_method||'https',target=a.probe_target||'1.1.1.1';
  if(index(['auto','manual'],ret)<0||index(['https','ping'],method)<0||!ip(target))return reply(false,'روش بررسی یا بازگشت نامعتبر است.');
- c.set('netpilot','failover','failover');c.set('netpilot','failover','enabled',a.enabled?'1':'0');
+ c.set('netpilot','failover','failover');c.set('netpilot','failover','enabled',a.enabled?'1':'0');if(a.enabled&&c.get('netpilot','autobest')=='autobest')c.set('netpilot','autobest','enabled','0');
  c.set('netpilot','failover','profile_order',[primary,backup]);
  for(let k in values)c.set('netpilot','failover',k,''+values[k]);
  c.set('netpilot','failover','return_mode',ret);c.set('netpilot','failover','probe_method',method);c.set('netpilot','failover','probe_target',target);c.commit('netpilot');
@@ -156,9 +156,39 @@ function subscriptionState(c){
  if(status.status=='running'&&status.pid&&!fs.stat('/proc/'+status.pid))status.status='error';
  status.completed=length(keys(results));return {groups:groups,test:status,results:results,xray_installed:exists('xray')};
 }
+function autobestState(c){
+ let h=[];try{h=json(fs.readfile('/var/run/netpilot-autobest/history.json')||'[]');}catch(e){h=[];}
+ let round=readjson('/var/run/netpilot-autobest/round.json');
+ return {enabled:c.get('netpilot','autobest','enabled')=='1',interval:+c.get('netpilot','autobest','interval')||60,group:c.get('netpilot','autobest','group')||'all',
+  margin:c.get('netpilot','autobest','margin')!=null?+c.get('netpilot','autobest','margin'):150,timeout:+c.get('netpilot','autobest','timeout')||5,
+  refresh_hours:+c.get('netpilot','autobest','refresh_hours')||0,on_failure:c.get('netpilot','autobest','on_failure')!='0',
+  running:round.status=='running',next:+(fs.readfile('/var/run/netpilot-autobest/next-run')||'0'),history:type(h)=='array'?h:[]};
+}
+function autobestSave(a){
+ let c=uci.cursor(),interval=+a.interval,margin=+a.margin,timeout=+a.timeout,refresh=+a.refresh_hours,group=a.group||'all';
+ if(index([5,10,15,30,60,180,360,720,1440],interval)<0)return reply(false,'فاصله بررسی نامعتبر است.');
+ if(index([50,150,300],margin)<0)return reply(false,'حساسیت نامعتبر است.');
+ if(timeout!=int(timeout)||timeout<3||timeout>15)return reply(false,'مهلت آزمون باید ۳ تا ۱۵ ثانیه باشد.');
+ if(index([0,6,12,24],refresh)<0)return reply(false,'فاصله به‌روزرسانی اشتراک نامعتبر است.');
+ if(group!='all'&&group!='manual'&&(!valid(group,/^s[0-9a-f]{12}$/,13)||c.get('netpilot',group)!='vpn_subscription'))return reply(false,'اشتراک انتخاب‌شده پیدا نشد.');
+ if(a.enabled&&(!exists('xray')))return reply(false,'برای انتخاب خودکار، موتور Xray باید نصب باشد.');
+ c.set('netpilot','autobest','autobest');c.set('netpilot','autobest','enabled',a.enabled?'1':'0');
+ c.set('netpilot','autobest','interval',''+interval);c.set('netpilot','autobest','margin',''+margin);c.set('netpilot','autobest','timeout',''+timeout);
+ c.set('netpilot','autobest','refresh_hours',''+refresh);c.set('netpilot','autobest','group',group);c.set('netpilot','autobest','on_failure',a.on_failure===false?'0':'1');
+ let off=a.enabled&&c.get('netpilot','failover','enabled')=='1';if(off)c.set('netpilot','failover','enabled','0');
+ c.commit('netpilot');
+ if(a.enabled){run(['/etc/init.d/netpilot-autobest','enable']);run(['/etc/init.d/netpilot-autobest','start']);}
+ return reply(true,a.enabled?(off?'انتخاب خودکار روشن شد و Failover خاموش شد.':'انتخاب خودکار روشن شد.'):'انتخاب خودکار خاموش شد.');
+}
+function autobestRun(){
+ if(!exists('xray'))return reply(false,'موتور Xray نصب نیست.');
+ if(readjson('/var/run/netpilot-autobest/round.json').status=='running'||readjson('/var/run/netpilot-subtest/status.json').status=='running'&&fs.stat('/proc/'+readjson('/var/run/netpilot-subtest/status.json').pid))return reply(false,'یک سنجش در حال اجراست؛ کمی صبر کن.');
+ let raw=run(['/bin/sh','-c','/usr/libexec/netpilot/autobest.sh run manual >/dev/null 2>&1 </dev/null & echo OK']);
+ return reply(raw=='OK','سنجش همه سرورها شروع شد؛ اگر سرور بهتری پیدا شود، اتصال عوض می‌شود.');
+}
 function subscriptionAction(action,a){
  if(index(['add','refresh','test','link'],action)>=0&&(!exists('xray')||!exists('sing-box')))return reply(false,'مسیر اشتراک و لینک Outline در این نسخه به Xray و sing-box نیاز دارد؛ این دو موتور به علت محدودیت فضای WHW01 نصب نشده‌اند.');
- if(index(['refresh','delete','test'],action)>=0&&a.id!='manual'&&!valid(a.id,/^s[0-9a-f]{12}$/,13))return reply(false,'شناسه اشتراک نامعتبر');
+ if(index(['refresh','delete','test'],action)>=0&&a.id!='manual'&&!(action=='test'&&a.id=='all')&&!valid(a.id,/^s[0-9a-f]{12}$/,13))return reply(false,'شناسه اشتراک نامعتبر');
  fs.mkdir('/etc/netpilot',0o700);fs.mkdir('/etc/netpilot/subscriptions',0o700);
  if(action=='refresh'){
   let raw=run(['/bin/sh','-c','/usr/libexec/netpilot/subscription-refresh.sh '+a.id+' >/dev/null 2>&1 </dev/null & echo OK']);return reply(raw=='OK','دریافت و به‌روزرسانی اشتراک آغاز شد.');
@@ -188,7 +218,7 @@ function state() {
  let expires=+(fs.readfile('/etc/netpilot/support.expires')||'0');
  let login=fs.readfile('/etc/netpilot/tailscale-login.log')||'';
  let url=match(login,/https:\/\/login\.tailscale\.com\/[a-zA-Z0-9/_-]+/);
- return reply(true,'وضعیت سرویس‌ها',{version:trim(fs.readfile('/usr/share/netpilot/VERSION')||''),device_routes:deviceRoutes,subscriptions:subscriptionState(c),server:serverState(c),bypass:bypassState(c),profiles:profileList(c),tunnel:tunnelState(c),routing:{iran_count:+(fs.readfile('/etc/netpilot/iran-count')||0),iran_updated:trim(fs.readfile('/etc/netpilot/iran-updated')||''),policy:'LAN: Iran/private direct; foreign VPN. VPN-OUT: all VPN.'},devices:devices,free_devices:filter(devices,d=>!portBusy(c,d)),active:active,
+ return reply(true,'وضعیت سرویس‌ها',{version:trim(fs.readfile('/usr/share/netpilot/VERSION')||''),device_routes:deviceRoutes,subscriptions:subscriptionState(c),autobest:autobestState(c),server:serverState(c),bypass:bypassState(c),profiles:profileList(c),tunnel:tunnelState(c),routing:{iran_count:+(fs.readfile('/etc/netpilot/iran-count')||0),iran_updated:trim(fs.readfile('/etc/netpilot/iran-updated')||''),policy:'LAN: Iran/private direct; foreign VPN. VPN-OUT: all VPN.'},devices:devices,free_devices:filter(devices,d=>!portBusy(c,d)),active:active,
   output:{device:c.get('network','npout_bridge','ports')||[],ip:c.get('network','npout','ipaddr')||'192.168.42.1',enabled:!!c.get('network','npout')},
   failover:{enabled:c.get('netpilot','failover','enabled')=='1',order:c.get('netpilot','failover','order')||[],profile_order:c.get('netpilot','failover','profile_order')||[],policy:{failures:+c.get('netpilot','failover','failures')||3,interval:+c.get('netpilot','failover','interval')||10,timeout:+c.get('netpilot','failover','timeout')||4,recovery:+c.get('netpilot','failover','recovery')||300,return_mode:c.get('netpilot','failover','return_mode')||'auto',probe_method:c.get('netpilot','failover','probe_method')||'https',probe_target:c.get('netpilot','failover','probe_target')||'1.1.1.1'},failures:+(fs.readfile('/var/run/netpilot-failover/failures')||'0'),last_switch:trim(fs.readfile('/var/run/netpilot-failover/last-switch')||'')},
   support:{expires:expires,admin:trim(fs.readfile('/etc/netpilot/support.admin')||''),login_url:url?url[0]:'',backend:ts.BackendState||''},
@@ -341,6 +371,8 @@ return {netpilot_control:{
  subscription_refresh:{args:{id:''},call:req=>subscriptionAction('refresh',req.args)},
  subscription_delete:{args:{id:''},call:req=>subscriptionAction('delete',req.args)},
  subscription_test:{args:{id:'manual',connect:false,timeout:5},call:req=>subscriptionAction('test',req.args)},
+ autobest_save:{args:{enabled:false,interval:60,group:'all',margin:150,timeout:5,refresh_hours:0,on_failure:true},call:req=>autobestSave(req.args)},
+ autobest_run:{args:{},call:req=>autobestRun()},
  link_import:{args:{name:'',link:''},call:req=>subscriptionAction('link',req.args)},
  server_lan:{args:{enabled:false},call:req=>serverLan(req.args)},
  server_peer_delete:{args:{id:''},call:req=>serverPeerDelete(req.args)},
