@@ -340,32 +340,63 @@ function dashboard(){
  diagnosticCard()
 ]);}
 function askReboot(){if(!confirm('روتر راه‌اندازی مجدد شود؟ اینترنت و پنل برای مدتی قطع خواهند شد.'))return;execute(plus.reboot,[],()=>info('پنل پس از بالا آمدن دستگاه دوباره قابل دسترس خواهد بود.'));}
-function editLimit(d){
- const old=(controlState.limits||[]).find(x=>x.ip===d.ip)||{};
- const rate=prompt('حداکثر سرعت هر جهت (Mbps)، صفر یعنی بدون محدودیت',String(old.rate||0));if(rate===null)return;
- const quota=prompt('سهمیه مجموع ارسال و دریافت (MiB)، صفر یعنی بدون سهمیه',String(old.quota||0));if(quota===null)return;
- if(!/^\d+$/.test(rate)||!/^\d+$/.test(quota)){info('مقادیر باید عدد صحیح باشند.',true);return;}
+let deviceOpen='',deviceFilter='all',deviceQuery='';
+function deviceIcon(name){
+ const n=String(name||'').toLowerCase();
+ return /iphone|android|phone|galaxy|pixel|xiaomi|redmi|huawei|oppo|vivo|mobile|گوشی/.test(n)?'📱':/ipad|tab/.test(n)?'📲':/tv|roku|chromecast|firestick|bravia|tizen|webos|تلویزیون/.test(n)?'📺':/ps[345]|playstation|xbox|switch|console/.test(n)?'🎮':/print|epson|canon|hp-/.test(n)?'🖨':/watch/.test(n)?'⌚':/mac|laptop|book|lenovo|dell|asus|thinkpad|surface|لپ/.test(n)?'💻':/cam|ipcam|dvr|nvr/.test(n)?'📷':'🖥';
+}
+async function saveLimit(d,rate,quota){
  execute(async()=>{
-  if(!(stats.reservations||[]).some(x=>x.ip===d.ip&&x.mac.toLowerCase()===d.mac.toLowerCase())){
+  if(!(stats.reservations||[]).some(x=>x.ip===d.ip&&String(x.mac).toLowerCase()===String(d.mac).toLowerCase())){
    const r=await plus.reserve(d.mac,d.ip,('Device_'+(d.name||'Device').replace(/[^A-Za-z0-9_-]/g,'_')).slice(0,30));if(!r.ok)return r;
   }
   return manager.limits(d.ip,d.mac,Number(rate),Number(quota));
  });
 }
+function deviceRow(d,maxUse){
+ const usage=controlState.accounting?.devices?.[d.ip]||{},up=usage.upload||0,down=usage.download||0;
+ const route=(controlState.device_routes||[]).find(x=>x.ip===d.ip)?.route||'auto',limit=(controlState.limits||[]).find(x=>x.ip===d.ip);
+ const reserved=(stats.reservations||[]).some(x=>x.ip===d.ip),open=deviceOpen===d.ip,name=d.name&&d.name!=='بدون نام'?d.name:'دستگاه بدون نام';
+ const tags=[reserved?node('span','np-tag','IP ثابت'):null,limit?.rate?node('span','np-tag warn',['سرعت ',node('span','np-num',limit.rate+' Mbps')]):null,limit?.quota?node('span','np-tag warn',['سهمیه ',node('span','np-num',limit.quota>=1024?+(limit.quota/1024).toFixed(1)+' GB':limit.quota+' MB')]):null,route!=='auto'?node('span','np-tag '+(route==='vpn'?'vpn':'direct'),route==='vpn'?'فقط VPN':'مستقیم'):null];
+ const seg=node('div','np-mini-seg',[['auto','عمومی'],['vpn','VPN'],['direct','مستقیم']].map(([k,l])=>el('button',{type:'button',class:k===route?'on':'',title:{auto:'سیاست عمومی: ایران مستقیم، بقیه VPN',vpn:'همیشه از VPN؛ با قطع تونل مسدود',direct:'همیشه مستقیم از WAN'}[k],click:()=>{if(k!==route)execute(manager.device_route,[d.ip,k,d.mac||'']);}},l)));
+ return node('article','np-device'+(open?' open':''),[
+  node('div','np-device-main',[
+   node('span','np-device-ico',deviceIcon(d.name)),
+   node('div','np-device-name',[node('strong','',name),node('small','',[node('span','np-num',d.ip),d.mac?' · ':null,d.mac?node('span','np-num np-muted',d.mac):null]),node('div','np-tags',tags)]),
+   node('div','np-device-use',[node('div','np-use-nums',[node('span','',['↓ ',node('b','np-num',fmtBytes(down))]),node('span','',['↑ ',node('b','np-num',fmtBytes(up))])]),el('div',{class:'np-use-bar'},el('i',{style:'width:'+(maxUse&&up+down?Math.max(2,Math.round(100*(up+down)/maxUse)):0)+'%'},[]))]),
+   seg,
+   el('button',{type:'button',class:'np-icon-btn','aria-expanded':String(open),title:'تنظیمات دستگاه','aria-label':'تنظیمات '+name,click:()=>{deviceOpen=open?'':d.ip;draw();}},'⚙')]),
+  open?node('div','np-device-more',[
+   node('div','np-form-grid',[field('حداکثر سرعت هر جهت؛ Mbps (صفر = بدون محدودیت)','lim-rate-'+d.ip,'0','number',String(limit?.rate||0)),field('سهمیه کل؛ MiB (صفر = بدون سهمیه)','lim-quota-'+d.ip,'0','number',String(limit?.quota||0))]),
+   node('div','np-inline',[button('ذخیره محدودیت',()=>{const r=value('lim-rate-'+d.ip)||'0',q=value('lim-quota-'+d.ip)||'0';if(!/^\d+$/.test(r)||!/^\d+$/.test(q))return info('مقادیر باید عدد صحیح باشند.',true);saveLimit(d,r,q);},'np-small np-primary'),
+    reserved?null:button('رزرو همین IP',()=>{selectedDevice=d;go('dhcp');},'np-small np-light'),
+    limit?button('حذف محدودیت',()=>saveLimit(d,0,0),'np-small np-outline-danger'):null]),
+   node('small','np-note','برای محدودیت، IP دستگاه خودکار رزرو می‌شود. سهمیه با reboot یا ویرایش صفر می‌شود. IPv6 دستگاه محدودشده مسدود می‌شود تا محدودیت دور زده نشود.')]):null
+ ]);
+}
 function devices(){
  const map=new Map();
  for(const d of [...(stats.neighbors||[]),...(stats.reservations||[]),...(stats.leases||[])])map.set(d.ip,{...map.get(d.ip),...d});
- const list=[...map.values()],reserved=stats.reservations||[],usage=controlState.accounting?.devices||{};
- const total=Object.values(usage).reduce((n,x)=>n+(x.upload||0)+(x.download||0),0);
- return node('div','np-page',[heading('دستگاه‌های شبکه','کلاینت‌های DHCP و IP ثابت؛ شمارنده واقعی ترافیک عبوری'),
- node('div','np-grid-three',[metric('دستگاه‌های شناسایی‌شده',list.length,'DHCP، رزرو و جدول همسایه‌ها','info','▣'),metric('رزرو IP ثابت',reserved.length,'ثبت‌شده در DHCP','success','⌘'),metric('مصرف ثبت‌شده',fmtBytes(total),'از زمان بوت یا ویرایش محدودیت','neutral','◷')]),
- card('فهرست دستگاه‌ها','محدودیت سرعت با حذف بسته اضافه اعمال می‌شود. سهمیه بعد از reboot یا ویرایش همان دستگاه صفر می‌شود.',[
- list.length?node('div','np-tablewrap',node('table','np-table',[
- node('thead','',node('tr','',['دستگاه','IP','MAC','ارسال','دریافت','عملیات'].map(x=>node('th','',x)))),
- node('tbody','',list.map(d=>node('tr','',[node('td','',d.name||'IP ثابت'),node('td','np-mono',d.ip),node('td','np-mono',d.mac),node('td','',fmtBytes(usage[d.ip]?.upload||0)),node('td','',fmtBytes(usage[d.ip]?.download||0)),node('td','',node('div','np-inline',[select('مسیر اینترنت','device-route-'+d.ip,[['auto','سیاست عمومی'],['vpn','فقط VPN'],['direct','مستقیم از WAN']],(controlState.device_routes||[]).find(x=>x.ip===d.ip)?.route||'auto'),button('اعمال مسیر',()=>execute(manager.device_route,[d.ip,value('device-route-'+d.ip),d.mac||'']),'np-small np-primary'),button('رزرو IP',()=>{selectedDevice=d;current='dhcp';draw();},'np-small np-light'),button('سرعت و سهمیه',()=>editLimit(d),'np-small np-primary')]))])))
- ])):hint('هنوز دستگاهی شناسایی نشده؛ کلاینت یا WAN فایروال را به LAN یا پورت خروجی متصل کنید.'),
- hint('مسیر مستقیم حتی هنگام قطع VPN از WAN استفاده می‌کند. فقط VPN هنگام قطع تونل مسدود می‌شود؛ سیاست عمومی تابع تفکیک و Bypass است. IP دستگاه را رزرو کنید.'),hint('برای محدودیت، IP دستگاه رزرو می‌شود. شمارنده مربوط به IPv4 عبوری است؛ IPv6 دستگاه دارای محدودیت مسدود می‌شود تا محدودیت دور زده نشود.')
- ])]);}
+ const usage=controlState.accounting?.devices||{},use=d=>(usage[d.ip]?.upload||0)+(usage[d.ip]?.download||0);
+ const routes=controlState.device_routes||[],limits=controlState.limits||[],reserved=stats.reservations||[];
+ const all=[...map.values()].sort((a,b)=>use(b)-use(a)||String(a.ip).localeCompare(String(b.ip),undefined,{numeric:true}));
+ const total=all.reduce((n,d)=>n+use(d),0),maxUse=Math.max(0,...all.map(use));
+ const chips=[['all','همه',all.length],['reserved','IP ثابت',all.filter(d=>reserved.some(x=>x.ip===d.ip)).length],['limited','محدودشده',all.filter(d=>limits.some(x=>x.ip===d.ip&&(x.rate||x.quota))).length],['routed','مسیر اختصاصی',all.filter(d=>routes.some(x=>x.ip===d.ip&&x.route!=='auto')).length]];
+ const q=deviceQuery.trim().toLowerCase();
+ const list=all.filter(d=>deviceFilter==='all'||(deviceFilter==='reserved'&&reserved.some(x=>x.ip===d.ip))||(deviceFilter==='limited'&&limits.some(x=>x.ip===d.ip&&(x.rate||x.quota)))||(deviceFilter==='routed'&&routes.some(x=>x.ip===d.ip&&x.route!=='auto'))).filter(d=>!q||[d.name,d.ip,d.mac].some(x=>String(x||'').toLowerCase().includes(q)));
+ const search=el('input',{type:'search',class:'np-search',placeholder:'جستجوی نام، IP یا MAC',value:deviceQuery,input:e=>{deviceQuery=e.target.value;const pos=e.target.selectionStart;draw();const s=document.querySelector('#np-root .np-search');if(s){s.focus();s.setSelectionRange?.(pos,pos);}}},[]);
+ return node('div','np-page',[
+  node('div','np-hello',[node('div','',[node('h1','','دستگاه‌ها'),node('p','','مسیر اینترنت، محدودیت سرعت و مصرف هر دستگاه')]),button('↻ تازه‌سازی',()=>refresh(true),'np-small np-ghost')]),
+  node('div','np-stat-row',[
+   node('div','np-tile',[node('div','np-tile-k','دستگاه‌ها'),node('div','np-tile-v',[node('b','',String(all.length))])]),
+   node('div','np-tile',[node('div','np-tile-k','IP ثابت'),node('div','np-tile-v',[node('b','',String(reserved.length))])]),
+   node('div','np-tile',[node('div','np-tile-k','مصرف ثبت‌شده'),node('div','np-tile-v',(([n,u])=>[node('b','',n),node('small','',u||'')])(fmtBytes(total).split(' ')))])]),
+  node('section','np-panel',[
+   node('div','np-device-tools',[search,node('div','np-chips',chips.map(([k,l,n])=>el('button',{type:'button',class:'np-chip'+(deviceFilter===k?' on':''),click:()=>{deviceFilter=k;draw();}},[l,node('span','',String(n))])))]),
+   list.length?node('div','np-device-list',list.map(d=>deviceRow(d,maxUse))):node('div','np-empty',[node('p','',all.length?'دستگاهی با این فیلتر پیدا نشد.':'هنوز دستگاهی شناسایی نشده؛ کلاینت را به LAN یا پورت خروجی وصل کن.')]),
+   node('small','np-note','«عمومی»: سایت‌های ایرانی مستقیم و بقیه از VPN. «VPN»: همه ترافیک از VPN و با قطع تونل مسدود. «مستقیم»: همیشه از WAN، حتی وقتی VPN قطع است. مصرف از زمان روشن شدن روتر شمرده می‌شود.')])
+ ]);
+}
 function dhcp(){
  let d=stats.dhcp||{},res=stats.reservations||[],selected=selectedDevice;
  return node('div','np-page',[heading('DHCP و IP ثابت','مدیریت IPهای شبکه داخلی بدون دست‌زدن به پورت WAN'),
