@@ -170,7 +170,7 @@ async function runHealth(){
  try{const r=await setup.health();if(!r?.ok)throw Error(r?.message||'خطا');healthResult=r;}
  catch(e){info('بررسی سلامت ناموفق بود: '+e.message,true);}finally{healthBusy=false;draw();}
 }
-function themeSwitch(){return button(theme==='dark'?'☀ حالت روشن':'☾ حالت تاریک',()=>{theme=theme==='dark'?'light':'dark';try{localStorage.setItem('netpilot-theme',theme);}catch(e){}draw();},'np-ghost');}
+function themeSwitch(){return button(theme==='dark'?'☀ حالت روشن':'☾ حالت تاریک',()=>setPref('theme',theme==='dark'?'light':'dark'),'np-ghost');}
 function headerBar(){return node('div','np-headerbar',[
  node('div','np-breadcrumb','NetPilot  /  '+(sections.find(s=>s[0]===current)?.[1]||'داشبورد')),
  node('div','np-header-actions',[node('span','np-pill '+(sys.wan?.up?'good':'bad'),[node('i','',null),el('span',{id:'np-state-wan'},sys.wan?.up?'اینترنت متصل':'اینترنت قطع')]),node('span','np-pill',[el('span',{id:'np-state-vpn'},vpnLabel())]),themeSwitch()])
@@ -869,21 +869,110 @@ function security(){
     node('li','','فایل پشتیبان تنظیمات کلیدهای خصوصی دارد؛ جای امن نگهش دار.'),
     node('li','','رمز Wi-Fi و رمز مدیر را جدا و قوی انتخاب کن.')])])]);
 }
-function settings(){return node('div','np-page',[heading('تنظیمات NetPilot','مدیریت نمای ظاهری و دسترسی نگهداری روتر'),
- node('div','np-grid-two',[
- card('ظاهر پنل','بدون وابستگی به اینترنت و فونت آنلاین',[
-  node('div','np-inline',[button('☀ روشن',()=>{theme='light';try{localStorage.setItem('netpilot-theme',theme)}catch(e){}draw();},'np-light'),button('☾ تاریک',()=>{theme='dark';try{localStorage.setItem('netpilot-theme',theme)}catch(e){}draw();},'np-light')]),
-  hint('فونت ایران‌سنس ارسالی شما و Vazirmatn به‌صورت محلی همراه این نسخه هستند؛ نیازی به نصب فونت روی ویندوز یا اتصال به اینترنت نیست. فونت و اندازه را از گزینه‌های زیر انتخاب کنید.'),
- select('فونت پنل','font-choice',[['iransans','ایران‌سنس (پیش‌فرض)'],['vazirmatn','Vazirmatn فارسی'],['system','فونت سیستم / Tahoma']],fontPreference),select('اندازه نوشته','font-size',[['normal','معمولی'],['large','درشت']],fontSizePreference),button('اعمال فونت',()=>{fontPreference=value('font-choice');fontSizePreference=value('font-size');try{localStorage.setItem('netpilot-font',fontPreference);localStorage.setItem('netpilot-font-size',fontSizePreference);}catch(e){}draw();},'np-primary')
- ]),
- card('نگهداری سیستم','اطلاعات مدیریت و بازگشت به پنل قبلی',[
-  node('div','np-keyvalue',[node('span','','IP روتر'),node('strong','',sys.lan_ip||'—')]),
-  node('div','np-keyvalue',[node('span','','مدل سخت‌افزار'),node('strong','',sys.hardware?.profile||sys.board||'—')]),
-  button('راه‌اندازی مجدد روتر',askReboot,'np-outline-danger'),
-  button('ورود به مدیریت تخصصی LuCI',()=>{window.location.href='/cgi-bin/luci/admin/status/overview';},'np-light')
- ])]),
- hint('برای بازگرداندن نسخه قبلی، با SSH این دستور را اجرا کن: sh /etc/netpilot-backup/latest/rollback.sh — تنظیمات LAN و WAN به وضعیت پیش از نصب برمی‌گردند.')
-]);}
+/* Settings (0.15): appearance applies at once; router name, time zone and password go through setup.apply. */
+let themePref='light',settingsDraft=null,settingsBusy=false;
+function resolveTheme(){
+ if(themePref!=='auto')return themePref;
+ try{return window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){return 'light';}
+}
+function setPref(kind,v){
+ if(kind==='theme'){themePref=v;theme=resolveTheme();}
+ if(kind==='font')fontPreference=v;
+ if(kind==='size')fontSizePreference=v;
+ try{localStorage.setItem('netpilot-theme',themePref);localStorage.setItem('netpilot-font',fontPreference);localStorage.setItem('netpilot-font-size',fontSizePreference);}catch(e){}
+ draw();
+}
+function prefOption(kind,on,v,cls,children){
+ return el('button',{type:'button','class':'np-pref '+cls+(on?' on':''),'aria-pressed':on?'true':'false',click:()=>setPref(kind,v)},children);
+}
+function themeOption(v,label,sub){
+ return prefOption('theme',themePref===v,v,'np-pref-theme',[
+  node('span','np-pref-swatch '+v,[node('i','',''),node('i','',''),node('i','','')]),
+  node('strong','',label),node('small','',sub)]);
+}
+function fontOption(v,label,family){
+ return prefOption('font',fontPreference===v,v,'np-pref-font',[
+  el('span',{'class':'np-pref-sample',style:'font-family:'+family},'نت‌پایلت ۱۲۳'),node('small','',label)]);
+}
+function settingsField(label,input,help){return node('label','np-set-field',[node('span','',label),input,help?node('small','',help):null]);}
+function settingsSave(kind){
+ const d=settingsDraft,st=setupState;if(settingsBusy)return;
+ let host='',tz='',pw='';
+ if(kind==='router'){
+  host=d.hostname.trim();tz=d.timezone;
+  if(host===st.hostname)host='';if(tz===st.timezone)tz='';
+  if(host&&!/^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(host))return info('نام روتر فقط حروف انگلیسی، عدد و خط تیره.',true);
+  if(!host&&!tz)return info('تغییری برای ذخیره نیست.');
+ }else{
+  pw=d.password;
+  if(pw.length<8)return info('رمز باید دست‌کم ۸ کاراکتر باشد.',true);
+  if(pw!==d.password2)return info('تکرار رمز با رمز یکسان نیست.',true);
+ }
+ settingsBusy=true;draw();
+ setup.apply('','','','','','','','','',host,tz,pw).then(r=>{
+  if(!r?.ok)throw Error(r?.message||'پاسخ نامعتبر');
+  info(kind==='password'?'رمز مدیر عوض شد. از این به بعد با رمز جدید وارد شو.':r.message);
+  if(kind==='password'){d.password='';d.password2='';}else settingsDraft=null;
+  return loadSetup();
+ }).catch(e=>info('ذخیره ناموفق: '+e.message,true)).finally(()=>{settingsBusy=false;draw();});
+}
+function strength(pw){
+ if(!pw)return null;
+ let s=0;if(pw.length>=8)s++;if(pw.length>=12)s++;if(/[a-z]/.test(pw)&&/[A-Z]/.test(pw))s++;if(/\d/.test(pw)&&/[^A-Za-z0-9]/.test(pw))s++;
+ return [['ضعیف','bad'],['ضعیف','bad'],['متوسط','warn'],['خوب','good'],['قوی','good']][s];
+}
+function settings(){
+ const st=setupState||{};
+ if(!settingsDraft)settingsDraft={hostname:st.hostname||'',timezone:st.timezone||'UTC',password:'',password2:''};
+ const d=settingsDraft,pw=strength(d.password),ver=st.version||'—';
+ const target=st.target==='x86-64'?'VMware / x86':st.target==='whw01'?'Linksys WHW01':'OpenWrt';
+ const zones=(st.timezones&&st.timezones.length?st.timezones:[d.timezone]);
+ const rollback='sh /etc/netpilot-backup/latest/rollback.sh';
+ const eye=el('button',{type:'button','class':'np-set-eye',title:'نمایش رمز',click:e=>{const i=$('set-pw');if(i){i.type=i.type==='password'?'text':'password';e.currentTarget.classList.toggle('on');}}},'👁');
+ return node('div','np-page',[
+  heading('تنظیمات','ظاهر پنل، نام و رمز روتر، و نگهداری'),
+  node('section','np-set-card',[
+   node('div','np-set-head',[node('span','np-set-ico','🎨'),node('div','',[node('h3','','ظاهر پنل'),node('p','','روی همین مرورگر ذخیره می‌شود و فوری اعمال می‌شود.')])]),
+   node('div','np-set-label','حالت نمایش'),
+   node('div','np-pref-grid three',[themeOption('light','روشن','پیش‌فرض'),themeOption('dark','تیره','برای شب'),themeOption('auto','خودکار','مطابق سیستم')]),
+   node('div','np-set-label','فونت'),
+   node('div','np-pref-grid three',[fontOption('iransans','ایران‌سنس',"'IRANSans','Vazirmatn',Tahoma,sans-serif"),fontOption('vazirmatn','وزیرمتن',"'Vazirmatn',Tahoma,sans-serif"),fontOption('system','فونت سیستم','Tahoma,Arial,sans-serif')]),
+   node('div','np-set-label','اندازه نوشته'),
+   node('div','np-seg np-set-size',[['normal','معمولی'],['large','درشت']].map(([v,l])=>el('button',{type:'button','class':'np-seg-item'+(fontSizePreference===v?' on':''),click:()=>setPref('size',v)},l)))
+  ]),
+  node('div','np-set-two',[
+   node('section','np-set-card',[
+    node('div','np-set-head',[node('span','np-set-ico','📡'),node('div','',[node('h3','','روتر'),node('p','','نام روتر در شبکه و منطقه زمانی برای ساعت و گزارش‌ها.')])]),
+    settingsField('نام روتر',el('input',{'class':'np-input',dir:'ltr',value:d.hostname,maxlength:63,placeholder:'NetPilot',input:e=>{d.hostname=e.target.value;}}),'فقط حروف انگلیسی، عدد و خط تیره'),
+    settingsField('منطقه زمانی',el('select',{'class':'np-input',dir:'ltr',change:e=>{d.timezone=e.target.value;}},zones.map(z=>el('option',{value:z,selected:z===d.timezone},z)))),
+    node('div','np-set-actions',[el('button',{id:'set-router-save',type:'button','class':'np-button np-primary',disabled:settingsBusy,click:()=>settingsSave('router')},settingsBusy?'در حال ذخیره…':'ذخیره')])
+   ]),
+   node('section','np-set-card',[
+    node('div','np-set-head',[node('span','np-set-ico','🔑'),node('div','',[node('h3','','رمز مدیر'),node('p','',st.password_set?'برای ورود به پنل و SSH. دست‌کم ۸ کاراکتر.':'روتر هنوز رمز ندارد؛ هر کسی در شبکه می‌تواند وارد پنل شود.')])]),
+    !st.password_set?node('div','np-set-alert','⚠ پیش از هر کاری یک رمز بگذار.'):null,
+    settingsField('رمز جدید',node('div','np-set-pw',[el('input',{id:'set-pw','class':'np-input',type:'password',dir:'ltr',autocomplete:'new-password',value:d.password,input:e=>{d.password=e.target.value;const s=strength(d.password),m=$('set-pw-meter');if(m){m.className='np-set-meter '+(s?s[1]:'');m.dataset.label=s?s[0]:'';}}}),eye])),
+    el('div',{id:'set-pw-meter','class':'np-set-meter '+(pw?pw[1]:''),'data-label':pw?pw[0]:''},[el('i',{},'')]),
+    settingsField('تکرار رمز',el('input',{'class':'np-input',type:'password',dir:'ltr',autocomplete:'new-password',value:d.password2,input:e=>{d.password2=e.target.value;}})),
+    node('div','np-set-actions',[el('button',{type:'button','class':'np-button np-primary',disabled:settingsBusy,click:()=>settingsSave('password')},st.password_set?'تغییر رمز':'گذاشتن رمز')])
+   ])
+  ]),
+  node('section','np-set-card',[
+   node('div','np-set-head',[node('span','np-set-ico','🛠'),node('div','',[node('h3','','نگهداری'),node('p','','اطلاعات نسخه و ابزارهای پیشرفته.')])]),
+   node('div','np-set-facts',[
+    node('div','',[node('small','','نسخه NetPilot'),el('b',{dir:'ltr'},ver)]),
+    node('div','',[node('small','','دستگاه'),el('b',{dir:'ltr'},target)]),
+    node('div','',[node('small','','آدرس پنل'),el('b',{dir:'ltr'},sys.lan_ip||location.hostname||'—')])]),
+   node('div','np-set-links',[
+    el('button',{type:'button','class':'np-set-link',click:()=>go('system')},[node('span','','📊'),node('strong','','وضعیت سیستم و گزارش'),node('small','','حافظه، دما، راه‌اندازی دوباره')]),
+    el('button',{type:'button','class':'np-set-link',click:()=>go('setup')},[node('span','','💾'),node('strong','','پشتیبان و بازگردانی'),node('small','','ذخیره تنظیمات در یک فایل')]),
+    el('button',{type:'button','class':'np-set-link',click:()=>{window.location.href='/cgi-bin/luci/admin/status/overview';}},[node('span','','⚙'),node('strong','','LuCI پیشرفته'),node('small','','پنل اصلی OpenWrt برای تنظیمات تخصصی')])]),
+   el('details',{'class':'np-set-more'},[
+    el('summary',{},'بازگشت به نسخه قبلی NetPilot'),
+    node('p','','اگر بعد از ارتقا مشکلی پیش آمد، این دستور را با SSH روی روتر اجرا کن. فایل‌ها و تنظیمات LAN، WAN، فایروال و Wi-Fi به وضعیت پیش از آخرین نصب برمی‌گردند.'),
+    node('div','np-set-cmd',[el('code',{dir:'ltr'},rollback),button('کپی',()=>{try{navigator.clipboard.writeText(rollback).then(()=>info('دستور کپی شد.'),()=>info(rollback));}catch(e){info(rollback);}},'np-light np-small')])])
+  ])
+ ]);
+}
 function toggle(label,id,checked,onchange,disabled=false){
  return el('label',{class:'np-toggle-row'+(disabled?' disabled':'')},[
  node('span','',label),el('input',{id,type:'checkbox',checked:!!checked,disabled,change:e=>onchange(e.target.checked)}),node('span','np-toggle-track',[]) ]);
@@ -1104,9 +1193,9 @@ return view.extend({
  render:function(data){
   sys=data[0]||{};stats=data[1]||{};routeState=data[2]||{rules:[]};diagnostics=data[3]||{};storedProfiles=data[4]?.profiles||[];controlState=data[5]||{};setupState=data[6]||{};lastDiag=Date.now();
   if(setupState.ok&&!setupState.setup_done)current='setup';
-  try{theme=localStorage.getItem('netpilot-theme')||'light';if(localStorage.getItem('netpilot-font-schema')!=='0130'){localStorage.setItem('netpilot-font','iransans');localStorage.setItem('netpilot-font-schema','0130');}fontPreference=localStorage.getItem('netpilot-font')||'iransans';fontSizePreference=localStorage.getItem('netpilot-font-size')||'normal';}catch(e){}
+  try{themePref=localStorage.getItem('netpilot-theme')||'light';if(['light','dark','auto'].indexOf(themePref)<0)themePref='light';theme=resolveTheme();try{window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(themePref==='auto'){theme=resolveTheme();draw();}});}catch(e){}if(localStorage.getItem('netpilot-font-schema')!=='0130'){localStorage.setItem('netpilot-font','iransans');localStorage.setItem('netpilot-font-schema','0130');}fontPreference=localStorage.getItem('netpilot-font')||'iransans';fontSizePreference=localStorage.getItem('netpilot-font-size')||'normal';}catch(e){}
   let fonts=document.createElement('link');fonts.rel='stylesheet';fonts.href=L.resource('netpilot/fonts.css')+'?v=0130';document.head.appendChild(fonts);
-  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0154';document.head.appendChild(link);}
+  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0155';document.head.appendChild(link);}
   let root=el('div',{id:'np-root',dir:'rtl','class':'np-shell light'},[]);
   requestAnimationFrame(draw);
   // No polling while the tab is hidden: each status call starts several processes on the router.
