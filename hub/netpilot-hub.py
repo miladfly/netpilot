@@ -142,6 +142,10 @@ def load_config(path):
     return cfg
 
 
+class RekeyNeeded(PermissionError):
+    """A known device code came back with a different device key."""
+
+
 class Hub:
     """All shared state. Every access goes through self.lock."""
 
@@ -216,7 +220,7 @@ class Hub:
                 return port
         raise ValueError("no free tunnel port")
 
-    def device_auth(self, body):
+    def device_auth(self, body, opening=False, ip=""):
         if not hmac.compare_digest(str(body.get("token", "")), self.cfg["enroll_token"]):
             raise PermissionError("bad enrol token")
         code = str(body.get("device_id", ""))
@@ -226,12 +230,21 @@ class Hub:
         key_hash = hashlib.sha256(key.encode()).hexdigest()
         dev = self.devices.get(code)
         if dev and not hmac.compare_digest(dev["key_hash"], key_hash):
+            if opening:
+                # Same hardware code, new key: usually a factory reset. Staff decide.
+                pending = dev.get("pending_key") or {}
+                if pending.get("key_hash") != key_hash:
+                    dev["pending_key"] = {"key_hash": key_hash, "seen": now(), "ip": ip,
+                                          "name": str(body.get("name", ""))[:64] if TEXT_RE.match(str(body.get("name", ""))[:64]) else ""}
+                    self.save()
+                    self.audit("rekey-requested", code, "", ip)
+                raise RekeyNeeded("device key changed; waiting for staff approval")
             raise PermissionError("device key does not match this device code")
         return code, key_hash, dev
 
     def api_open(self, body, ip):
         with self.lock:
-            code, key_hash, dev = self.device_auth(body)
+            code, key_hash, dev = self.device_auth(body, opening=True, ip=ip)
             pub = " ".join(str(body.get("pubkey", "")).split()[:2])
             salt, digest = str(body.get("pin_salt", "")), str(body.get("pin_hash", ""))
             sid = str(body.get("sid", ""))
@@ -351,6 +364,20 @@ class Hub:
             self.tickets[ticket] = {"device": code, "user": staff["user"], "opened": s["opened"],
                                     "expires": now() + TICKET_TTL}
             return ticket, ""
+
+    def rekey(self, code, approve, user, ip):
+        with self.lock:
+            dev = self.devices.get(code)
+            pending = (dev or {}).pop("pending_key", None)
+            if not pending:
+                return
+            if approve:
+                dev["key_hash"] = pending["key_hash"]
+                dev.pop("session", None)
+                self.drop_viewers(code)
+                self.write_keys()
+            self.save()
+            self.audit("rekey-approved" if approve else "rekey-rejected", code, user, ip)
 
     def forget(self, code, user, ip):
         with self.lock:
@@ -561,6 +588,11 @@ class Portal(Base):
                 return self.redirect("/", [("Set-Cookie", "nphub_staff=; Max-Age=0; Path=/; HttpOnly")])
             if path == "/connect":
                 return self.do_connect(staff, f)
+            if path in ("/rekey/approve", "/rekey/reject"):
+                code = normalize_code(f.get("code"))
+                if code:
+                    self.hub.rekey(code, path.endswith("approve"), staff["user"], self.client_ip())
+                return self.redirect("/")
             if path == "/forget":
                 code = normalize_code(f.get("code"))
                 if code:
@@ -579,6 +611,8 @@ class Portal(Base):
             if not fn:
                 return self.send(404, b'{"ok":false,"error":"unknown call"}', "application/json")
             out, code = fn(body, self.client_ip()), 200
+        except RekeyNeeded as e:
+            out, code = {"ok": False, "error": str(e), "rekey": True}, 200
         except PermissionError as e:
             out, code = {"ok": False, "error": str(e), "denied": True}, 200
         except (ValueError, TypeError) as e:
@@ -648,6 +682,20 @@ class Portal(Base):
             "<button class='small light'>حذف</button></form></td></tr>" % (
                 esc(c), esc(d.get("name") or "—"), esc(d.get("model") or "—"), esc(when(d.get("last_seen"))),
                 esc(staff["csrf"]), esc(c)) for c, d in idle)
+        pend = ""
+        for c, d in sorted(devs.items()):
+            pk = d.get("pending_key")
+            if pk:
+                pend += ("<tr><td class='code ltr'>%s</td><td>%s</td><td class='ltr'>%s</td><td class='ltr'>%s</td><td class='row'>%s%s</td></tr>") % (
+                    esc(c), esc(pk.get("name") or d.get("name") or "—"), esc(when(pk.get("seen"))), esc(pk.get("ip") or ""),
+                    "".join("<form method='post' action='/rekey/%s' style='margin:0'><input type='hidden' name='csrf' value='%s'>"
+                            "<input type='hidden' name='code' value='%s'><button class='small %s'>%s</button></form>"
+                            % (act, esc(staff["csrf"]), esc(c), cls, label)
+                            for act, cls, label in (("approve", "", "تأیید"), ("reject", "danger", "رد"))), "")
+        pending_card = ("<div class='card' style='border-color:#fde68a;background:#fffbeb'><h2>منتظر تأیید</h2><p class='muted'>"
+                        "این روترها با کدی آمده‌اند که قبلاً ثبت شده، ولی کلیدشان عوض شده؛ معمولاً یعنی روتر reset کارخانه یا دوباره نصب شده. "
+                        "فقط اگر مشتری الان با شما در تماس است و همین را می‌گوید، تأیید کنید.</p>"
+                        "<table><tr><th>کد</th><th>نام</th><th>زمان</th><th>IP</th><th></th></tr>%s</table></div>" % pend) if pend else ""
         err = "<div class='msg err'>%s</div>" % esc(error) if error else ""
         body = """<div class='wrap'>%s%s
 <div class='card hero'><h1>اتصال به روتر مشتری</h1><p>مشتری در پنل NetPilot بخش «پشتیبانی از راه دور» را باز می‌کند،
@@ -656,19 +704,20 @@ class Portal(Base):
 <div class='grow'><label>کد دستگاه</label><input class='code' name='code' value='%s' placeholder='NP-XXXX-XXXX' required></div>
 <div style='width:170px'><label>PIN</label><input class='code' name='pin' inputmode='numeric' maxlength='7' placeholder='000000' required></div>
 <button>اتصال به پنل</button></form></div>
-<div class='card'><h2>جلسه‌های باز</h2>%s</div>
+%s<div class='card'><h2>جلسه‌های باز</h2>%s</div>
 <div class='card'><details><summary>دستگاه‌های شناخته‌شده (%d)</summary><p class='muted'>این روترها قبلاً جلسه باز کرده‌اند.
 حذف فقط پیوند کد دستگاه با کلید آن را پاک می‌کند (مثلاً بعد از تعویض روتر).</p>
 <table><tr><th>کد</th><th>نام</th><th>مدل</th><th>آخرین بار</th><th></th></tr>%s</table></details></div>
 <p class='muted'>NetPilot Hub %s</p></div>""" % (
-            self.topbar(staff), err, esc(staff["csrf"]), esc(code), table, len(idle), known, VERSION)
+            self.topbar(staff), err, esc(staff["csrf"]), esc(code), pending_card, table, len(idle), known, VERSION)
         self.html("پشتیبانی NetPilot", body)
 
     def audit_page(self, staff):
         names = {"login": "ورود پشتیبان", "login-failed": "ورود ناموفق", "session-open": "شروع جلسه توسط مشتری",
                  "session-close": "پایان جلسه توسط مشتری", "session-expired": "پایان زمان جلسه",
                  "pin-failed": "PIN اشتباه", "viewer-enter": "ورود به پنل مشتری", "viewer-end": "خروج از پنل مشتری",
-                 "forget": "حذف دستگاه"}
+                 "forget": "حذف دستگاه", "rekey-requested": "کلید جدید (منتظر تأیید)",
+                 "rekey-approved": "تأیید کلید جدید", "rekey-rejected": "رد کلید جدید"}
         rows = "".join("<tr><td class='ltr'>%s</td><td>%s</td><td class='code ltr'>%s</td><td>%s</td><td class='ltr'>%s</td><td>%s</td></tr>"
                        % (esc(when(e.get("t"))), esc(names.get(e.get("event"), e.get("event"))), esc(e.get("device") or ""),
                           esc(e.get("user") or ""), esc(e.get("ip") or ""), esc(e.get("detail") or ""))

@@ -811,7 +811,7 @@ function remote(){
  return node('div','np-page',[heading('پشتیبانی از راه دور','پشتیبان با کد دستگاه و یک PIN وارد پنل می‌شود؛ هیچ پورتی روی اینترنت باز نمی‌شود'),
   node('div','np-sup-grid',[
    node('div','np-sup-hero'+(active?' live':''),[
-    node('div','np-sup-code',[node('small','','کد این دستگاه'),el('strong',{dir:'ltr'},h.device_id),button('کپی',()=>copyCode(h.device_id),'np-sup-copy')]),
+    node('div','np-sup-code',[node('small','','کد این دستگاه'),el('strong',{dir:'ltr'},h.device_id),button('کپی',()=>copyCode(h.device_id),'np-sup-copy'),node('small','np-sup-fixed',h.device_id_hardware?'ثابت؛ از روی سخت‌افزار ساخته شده و با reset کارخانه یا نصب دوباره هم عوض نمی‌شود.':'ثابت؛ با reboot و ارتقا عوض نمی‌شود.')]),
     ...(active?supportSession(h):supportStart(h))]),
    node('div','np-panel np-sup-safe',[node('h3','','چرا امن است'),node('ul','',[
     node('li','',[node('b','','بدون پورت باز: '),'روتر خودش به سرور پشتیبانی وصل می‌شود؛ از اینترنت چیزی به روتر باز نمی‌شود.']),
@@ -1040,7 +1040,7 @@ return view.extend({
   if(setupState.ok&&!setupState.setup_done)current='setup';
   try{theme=localStorage.getItem('netpilot-theme')||'light';if(localStorage.getItem('netpilot-font-schema')!=='0130'){localStorage.setItem('netpilot-font','iransans');localStorage.setItem('netpilot-font-schema','0130');}fontPreference=localStorage.getItem('netpilot-font')||'iransans';fontSizePreference=localStorage.getItem('netpilot-font-size')||'normal';}catch(e){}
   let fonts=document.createElement('link');fonts.rel='stylesheet';fonts.href=L.resource('netpilot/fonts.css')+'?v=0130';document.head.appendChild(fonts);
-  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0151';document.head.appendChild(link);}
+  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0152';document.head.appendChild(link);}
   let root=el('div',{id:'np-root',dir:'rtl','class':'np-shell light'},[]);
   requestAnimationFrame(draw);
   // No polling while the tab is hidden: each status call starts several processes on the router.

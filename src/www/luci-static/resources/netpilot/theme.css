@@ -335,6 +335,7 @@
 #np-root .np-sup-code small,#np-root .np-sup-pin small,#np-root .np-sup-dur small{display:block;width:100%;font-size:12px;opacity:.8}
 #np-root .np-sup-code strong{font:800 30px/1.2 ui-monospace,Consolas,monospace;letter-spacing:.06em;flex:1}
 #np-root .np-sup-copy,#np-root .np-sup-light{background:#ffffff26!important;color:#fff!important;border:0!important;border-radius:12px!important}
+#np-root .np-sup-code .np-sup-fixed{font-size:11.5px;opacity:.75;margin-top:-4px}
 #np-root .np-sup-pin{text-align:center;background:#fff;color:#312e81;border-radius:22px;padding:16px}
 #np-root .np-sup-pin small{color:#6b7280;opacity:1}
 #np-root .np-sup-pin strong{display:block;font:800 46px/1.15 ui-monospace,Consolas,monospace;letter-spacing:.12em}

@@ -108,7 +108,12 @@ EOF
 chmod +x "$W/bin/"*
 sed -e "s|'/etc/netpilot/support'|'$R/support'|" -e "s|'/var/run/netpilot-support'|'$R/run'|" \
     -e "s|'/etc/init.d/netpilot-support-tunnel'|'$W/bin/tunnel'|" -e "s|/usr/share/netpilot/|$R/share/|g" \
-    -e "s|fs.mkdir('/etc/netpilot'); ||" "$REPO/src/usr/libexec/netpilot/support-hub.uc" > "$W/support-hub.uc"
+    -e "s|fs.mkdir('/etc/netpilot'); ||" -e "s|const SYS = '/sys';|const SYS = '$W/sys';|" \
+    "$REPO/src/usr/libexec/netpilot/support-hub.uc" > "$W/support-hub.uc"
+# Hardware the code is derived from: one physical NIC with a factory MAC, plus a bridge that must be ignored.
+mkdir -p "$W/sys/class/net/eth0/device" "$W/sys/class/net/br-lan"
+echo 0 > "$W/sys/class/net/eth0/addr_assign_type"; echo '94:83:c4:12:34:56' > "$W/sys/class/net/eth0/address"
+echo 0 > "$W/sys/class/net/br-lan/addr_assign_type"; echo '00:00:5e:00:00:01' > "$W/sys/class/net/br-lan/address"
 dev() { PATH="$W/bin:$PATH" NP_SUPPORT_ALLOW_HTTP=1 ucode -L "$W/stubs" "$W/support-hub.uc" "$@" 2>&1; }
 field() { python3 -c 'import json,sys;d=json.loads(sys.stdin.read());print(d.get(sys.argv[1],""))' "$1"; }
 
@@ -119,6 +124,18 @@ I="$(dev info)"
 CODE="$(echo "$I" | field device_id)"
 check 'device code generated' '^NP-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$' "$CODE"
 check 'device code is stable' "$CODE" "$(dev info | field device_id)"
+check 'device code comes from the hardware' 'True' "$(dev info | field device_id_hardware)"
+rm -f "$R/support/device.id" "$R/support/device.key"
+check 'same code after a factory reset' "^$CODE\$" "$(dev info | field device_id)"
+echo '94:83:c4:12:34:57' > "$W/sys/class/net/eth0/address"
+OTHER="$(dev info | field device_id)"
+[ "$OTHER" != "$CODE" ] && ok 'another box gets another code' || bad 'two MACs gave the same code'
+echo '94:83:c4:12:34:56' > "$W/sys/class/net/eth0/address"
+mkdir -p "$W/sys/class/dmi/id"; echo '564d1a2b-3c4d-5e6f-7081-92a3b4c5d6e7' > "$W/sys/class/dmi/id/product_uuid"
+VMCODE="$(dev info | field device_id)"
+[ "$VMCODE" != "$CODE" ] && ok 'virtual machines use the firmware UUID' || bad 'UUID ignored'
+rm -rf "$W/sys/class/dmi"
+check 'code back to the NIC-based one' "^$CODE\$" "$(dev info | field device_id)"
 check 'start refused without a hub' '"ok": false' "$(dev start 600 1)"
 check 'http hub refused without the lab switch' '"ok": false' "$(PATH="$W/bin:$PATH" ucode -L "$W/stubs" "$W/support-hub.uc" configure "http://127.0.0.1:$PORTAL" "$TOKEN" 2>&1)"
 check 'short token refused' '"ok": false' "$(dev configure "http://127.0.0.1:$PORTAL" short)"
@@ -166,6 +183,27 @@ echo 'support hub: device identity'
 KEY="$(cat "$R/support/device.key")"
 FAKE="$(curl -s -d "{\"token\":\"$TOKEN\",\"device_id\":\"$CODE\",\"device_key\":\"$(echo "$KEY" | tr 0-9a-f 1-9a-f0)\"}" "$P/api/v1/close")"
 check 'another device cannot close or take over this code' '"denied": true' "$FAKE"
+
+echo 'support hub: factory reset of the router'
+dev stop >/dev/null
+rm -f "$R/support/device.key"
+R1="$(dev start 600 1)"
+check 'new key on a known code waits for staff' 'تأیید' "$R1"
+[ ! -s "$R/run/session.json" ] && ok 'no session while waiting' || bad 'session opened with an unapproved key'
+D="$(curl -s -b "$J" "$P/")"
+check 'portal shows the router waiting for approval' "منتظر تأیید.*$CODE" "$(echo "$D" | tr -d '\n')"
+curl -s -b "$J" -o /dev/null -d "code=$CODE" "$P/rekey/approve"
+check 'approval needs the CSRF token' 'تأیید' "$(dev start 600 1)"
+curl -s -b "$J" -o /dev/null -d "csrf=$CSRF&code=$CODE" "$P/rekey/approve"
+S="$(dev start 600 1)"
+check 'approved router opens a session again' '"active": true' "$S"
+PIN="$(echo "$S" | field pin)"
+check 'approval is in the audit log' 'rekey-approved' "$(cat "$W/hub/audit.log")"
+L="$(curl -s -b "$J" -o /dev/null -w '%{redirect_url}' -d "csrf=$CSRF&code=$CODE&pin=$PIN" "$P/connect")"
+UP=""; for i in $(seq 1 40); do case "$L" in *__nphub/enter*) UP=1; break;; esac; sleep 0.3
+ L="$(curl -s -b "$J" -o /dev/null -w '%{redirect_url}' -d "csrf=$CSRF&code=$CODE&pin=$PIN" "$P/connect")"; done
+K="$W/pjar2"; PAGE="$(curl -s -L -c "$K" -b "$K" "$L")"
+check 'staff reach the reset router with the same code' 'NETPILOT-PANEL' "$PAGE"
 
 echo 'support hub: ending'
 check 'customer ends the session' '"active": false' "$(dev stop)"

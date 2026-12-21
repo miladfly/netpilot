@@ -19,6 +19,7 @@ const RUN = '/var/run/netpilot-support';
 const TUNNEL = '/etc/init.d/netpilot-support-tunnel';
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const LOGIN = 'np_support_login';
+const SYS = '/sys';
 
 function out(o) { print(sprintf('%J', o), '\n'); }
 function fail(msg) { out({ ok: false, message: msg }); exit(0); }
@@ -43,20 +44,59 @@ function writefile(path, data) {
 }
 function clean(s, max) { return substr(replace('' + (s || ''), /[\x01-\x1f\x7f<>"'&]/g, ''), 0, max); }
 
+function hex2int(h) { let n = 0; for (let i = 0; i < length(h); i++) n = n * 16 + index('0123456789abcdef', substr(h, i, 1)); return n; }
+
+// What identifies this box even after a factory reset or reinstall: the
+// firmware UUID on PCs and virtual machines, else the lowest factory MAC of a
+// physical network or Wi-Fi interface. Empty when nothing stable is found.
+function hardwareSeed() {
+	let uuid = lc(trim(fs.readfile(SYS + '/class/dmi/id/product_uuid') || ''));
+	if (match(uuid, /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/) &&
+	    !match(uuid, /^[0-]+$/) && !match(uuid, /^[f-]+$/) && uuid != '03000200-0400-0500-0006-000700080009')
+		return 'uuid:' + uuid;
+	let global = [], local = [];
+	let add = function(mac) {
+		mac = lc(trim(mac || ''));
+		if (!match(mac, /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/) || mac == '00:00:00:00:00:00' || mac == 'ff:ff:ff:ff:ff:ff') return;
+		let first = hex2int(substr(mac, 0, 2));
+		if (first & 1) return;                        // multicast
+		push((first & 2) ? local : global, mac);      // locally administered last
+	};
+	for (let p in fs.glob(SYS + '/class/net/*') || []) {
+		if (!fs.stat(p + '/device')) continue;        // bridges, tunnels, VLANs
+		if (trim(fs.readfile(p + '/addr_assign_type') || '0') != '0') continue;  // random or changed MACs
+		add(fs.readfile(p + '/address'));
+	}
+	for (let p in fs.glob(SYS + '/class/ieee80211/*') || []) add(fs.readfile(p + '/macaddress'));
+	let macs = length(global) ? global : local;
+	return length(macs) ? 'mac:' + sort(macs)[0] : '';
+}
+
+function codeFrom(seed) {
+	let h = substr(sh('printf %s ' + q('netpilot-device-v1|' + seed) + ' | sha256sum'), 0, 10);
+	if (!match(h, /^[0-9a-f]{10}$/)) return '';
+	let n = hex2int(h), c = '';
+	for (let i = 0; i < 8; i++) { c = substr(ALPHABET, n % 32, 1) + c; n = n / 32; n = n - n % 1; }
+	return 'NP-' + substr(c, 0, 4) + '-' + substr(c, 4, 4);
+}
+
+// The device code comes from the hardware, so it never changes. The device key
+// (the secret that proves to the hub this box owns the code) is random and kept
+// across firmware upgrades; after a factory reset the hub asks staff to approve the new key.
 function deviceId() {
-	let id = trim(fs.readfile(DIR + '/device.id') || '');
 	let key = trim(fs.readfile(DIR + '/device.key') || '');
-	if (match(id, /^NP-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/) && match(key, /^[0-9a-f]{64}$/))
-		return { id, key };
+	let id = trim(fs.readfile(DIR + '/device.id') || '');
+	let hw = codeFrom(hardwareSeed());
+	if (hw) id = hw;
+	else if (!match(id, /^NP-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/)) {
+		let b = random(8), c = '';
+		for (let i = 0; i < 8; i++) c += substr(ALPHABET, ord(b, i) % 32, 1);
+		id = 'NP-' + substr(c, 0, 4) + '-' + substr(c, 4, 4);
+	}
 	fs.mkdir('/etc/netpilot'); fs.mkdir(DIR); fs.chmod(DIR, 0o700);
-	let b = random(8), c = '';
-	for (let i = 0; i < 8; i++) c += substr(ALPHABET, ord(b, i) % 32, 1);
-	id = 'NP-' + substr(c, 0, 4) + '-' + substr(c, 4, 4);
-	key = hex(32);
-	writefile(DIR + '/device.key', key + '\n');
-	writefile(DIR + '/device.id', id + '\n');
-	fs.chmod(DIR + '/device.id', 0o644);
-	return { id, key };
+	if (!match(key, /^[0-9a-f]{64}$/)) { key = hex(32); writefile(DIR + '/device.key', key + '\n'); }
+	if (trim(fs.readfile(DIR + '/device.id') || '') != id) { writefile(DIR + '/device.id', id + '\n'); fs.chmod(DIR + '/device.id', 0o644); }
+	return { id, key, hardware: !!hw };
 }
 
 // The hub set in the panel, else the one built into this release
@@ -88,7 +128,7 @@ function info() {
 	let d = deviceId(), h = hubConfig(), s = session(), t = time();
 	let active = !!(s && s.expires > t);
 	return {
-		ok: true, device_id: d.id, hub_url: h.url, hub_preset: h.preset, configured: !!(h.url && h.token),
+		ok: true, device_id: d.id, device_id_hardware: d.hardware, hub_url: h.url, hub_preset: h.preset, configured: !!(h.url && h.token),
 		active, expires: active ? s.expires : 0, started: active ? s.started : 0,
 		pin: active ? s.pin : '', autologin: active ? !!s.sid : false,
 		tunnel: active && tunnelRunning()
@@ -117,7 +157,8 @@ function post(call, body) {
 	if (type(r) != 'object')
 		return { ok: false, message: 'سرور پشتیبانی پاسخ نداد. اینترنت روتر و آدرس سرور را بررسی کن.', detail: substr(raw, 0, 200) };
 	if (!r.ok)
-		return { ok: false, message: r.denied ? 'سرور پشتیبانی این روتر را نپذیرفت (کد ثبت یا کلید دستگاه نادرست است).' : 'سرور پشتیبانی درخواست را رد کرد: ' + clean(r.error, 120) };
+		return { ok: false, rekey: !!r.rekey, message: r.rekey ? 'کلید این روتر عوض شده (مثلاً بعد از reset کارخانه). از پشتیبان بخواه این دستگاه را در سایت پشتیبانی «تأیید» کند، بعد دوباره «شروع جلسه» را بزن.' :
+			r.denied ? 'سرور پشتیبانی این روتر را نپذیرفت (کد ثبت نادرست است).' : 'سرور پشتیبانی درخواست را رد کرد: ' + clean(r.error, 120) };
 	return r;
 }
 
