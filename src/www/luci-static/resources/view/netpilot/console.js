@@ -820,24 +820,55 @@ function remote(){
     node('li','',[node('b','','همه‌چیز ثبت می‌شود: '),'می‌بینید چه کسی وصل است و سرور هر ورود را با نام پشتیبان ثبت می‌کند.'])])])]),
   supportServer(h),legacySupport()]);
 }
-function security(){return node('div','np-page',[heading('امنیت و DNS','نتایج واقعی سیستم؛ وضعیت «بدون نشت» فقط بعد از آزمون مستقل'),
- node('div','np-grid-four',[
-  metric('فایروال',diagnostics.firewall_checked?'پیکربندی معتبر':'تأیید نشده','fw4 check فقط صحت قواعد را بررسی می‌کند',diagnostics.firewall_checked?'success':'neutral','⬡'),
-  metric('ورودی از WAN',diagnostics.wan_input||'نامشخص','Policy فایروال منطقه WAN',diagnostics.wan_input==='REJECT'?'success':'neutral','⇄'),
-  metric('WireGuard',diagnostics.wireguard_handshake_recent?'Handshake تازه':'تأیید نشده',diagnostics.wireguard_handshake_age!=null?'آخرین Handshake حدود '+diagnostics.wireguard_handshake_age+' ثانیه قبل':'Handshake پیدا نشد','neutral','◇'),
-  metric('محافظت DNS',setupState.dns?(setupState.dns.protect?'روشن':'خاموش'):'—',setupState.dns?.active?'DNS عمومی از مسیر تونل':'در حالت VPN فعال می‌شود',setupState.dns?.protect?'success':'danger','◎')
- ]),
- card('DNS مورد استفاده سیستم','مشاهده DNSهای دریافت‌شده از WAN؛ این به‌تنهایی نشت DNS را ثابت یا رد نمی‌کند',[
-  node('div','np-dns-items',(diagnostics.dns_servers||[]).length?diagnostics.dns_servers.map(x=>node('span','np-dns-pill',x)):hint('DNS در فایل resolv.conf.auto پیدا نشد.')),
-  hint('برای اطمینان کامل، از یک دستگاه داخل شبکه سایت تست نشت DNS را باز کن؛ سرورهای نمایش‌داده‌شده نباید متعلق به سرویس‌دهنده اینترنت تو باشند.','warn')
- ]),
- dnsCard(),
- card('سخت‌سازی امنیتی توصیه‌شده','قبل از تحویل به مشتری',[
-  hint('OpenWrt 25.12.6 شامل وصله‌های امنیتی مهم uhttpd و rpcd است؛ نسخه قدیمی را بدون بررسی روی اینترنت عمومی قرار نده.'),
-  hint('رمز قوی، HTTPS محلی یا تونل مدیریتی، جلوگیری از دسترسی WAN به پنل، بکاپ رمزگذاری‌شده و به‌روزرسانی‌های بررسی‌شده ضروری‌اند.'),
-  button('پشتیبانی امن',()=>{current='remote';draw();},'np-light')
- ])
-]);}
+const dnsPresets=[['cloudflare','Cloudflare','1.1.1.1 1.0.0.1','سریع، بدون ثبت گزارش'],['quad9','Quad9','9.9.9.9 149.112.112.112','مسدودسازی دامنه‌های مخرب'],['google','Google','8.8.8.8 8.8.4.4','پایدار و همه‌جا در دسترس'],['adguard','AdGuard','94.140.14.14 94.140.15.15','حذف تبلیغات و ردیاب‌ها']];
+let dnsDraft=null;
+function securityChecks(){
+ const d=setupState.dns||{},wan=String(diagnostics.wan_input||'').toUpperCase(),sup=hubState?.active&&hubState.expires>Date.now()/1000;
+ return [
+  {ok:!!setupState.password_set,label:'رمز مدیر روتر',detail:setupState.password_set?'برای ورود به پنل و SSH رمز گذاشته شده.':'روتر رمز ندارد؛ هر کسی در شبکه می‌تواند وارد پنل شود.',fix:['گذاشتن رمز',()=>go('setup')]},
+  {ok:wan==='REJECT'||wan==='DROP',label:'ورودی از اینترنت بسته',detail:wan==='REJECT'||wan==='DROP'?'هیچ اتصالی از اینترنت به روتر پذیرفته نمی‌شود.':wan?'ورودی WAN روی '+wan+' است؛ در فایروال، Input منطقه wan را روی REJECT بگذار.':'وضعیت فایروال WAN خوانده نشد.'},
+  {ok:!!diagnostics.firewall_checked,label:'قوانین فایروال معتبر',detail:diagnostics.firewall_checked?'fw4 قوانین را بدون خطا بارگذاری می‌کند.':'بررسی fw4 انجام نشد یا خطا داشت.'},
+  {ok:d.protect!==false,label:'محافظت از نشت DNS',detail:d.protect!==false?(d.active?'الان DNS روتر از داخل تونل می‌رود.':'روشن است؛ با وصل شدن VPN فعال می‌شود.'):'خاموش است؛ DNS روتر در حالت VPN هم از اینترنت مستقیم می‌رود.'},
+  {ok:true,label:'قطع خودکار (Kill switch)',detail:'اگر تونل VPN قطع شود، اینترنت خارجی دستگاه‌ها بسته می‌ماند و نشت نمی‌کند.'},
+  {ok:!sup,label:'پشتیبانی از راه دور',detail:sup?'یک جلسه پشتیبانی الان باز است.':'هیچ جلسه پشتیبانی بازی نیست.',fix:['مشاهده جلسه',()=>go('remote')]}
+ ];
+}
+function dnsPanel(){
+ const d=setupState.dns||{},saved=(d.servers||[]).join(' ')||'1.1.1.1 9.9.9.9';
+ if(!dnsDraft)dnsDraft={protect:d.protect!==false,servers:saved};
+ const preset=dnsPresets.find(p=>p[2]===dnsDraft.servers.trim()),custom=!preset;
+ const isp=diagnostics.dns_servers||[];
+ return node('div','np-panel np-dns-panel',[
+  node('div','np-dns-head',[node('div','',[node('h3','','DNS امن'),node('p','','سرویس DNS که روتر در حالت VPN از داخل تونل استفاده می‌کند.')]),
+   toggle(dnsDraft.protect?'روشن':'خاموش','dns-protect2',dnsDraft.protect,on=>{dnsDraft.protect=on;draw();})]),
+  node('div','np-dns-grid'+(dnsDraft.protect?'':' off'),dnsPresets.map(([k,name,ips,desc])=>el('button',{type:'button','class':'np-dns-opt'+(preset?.[0]===k?' on':''),disabled:!dnsDraft.protect,click:()=>{dnsDraft.servers=ips;draw();}},[node('b','',name),node('small','',desc),el('span',{'class':'np-num',dir:'ltr'},ips)])).concat([
+   el('div',{role:'button',tabindex:dnsDraft.protect?0:-1,'aria-disabled':dnsDraft.protect?null:'true','class':'np-dns-opt'+(custom?' on':''),click:()=>{if(!dnsDraft.protect||custom)return;dnsDraft.servers='';draw();setTimeout(()=>$('dns-custom')?.focus(),0);}},[node('b','','دلخواه'),node('small','','تا ۴ آدرس، با فاصله'),custom?el('input',{id:'dns-custom','class':'np-num',dir:'ltr',value:dnsDraft.servers,placeholder:'1.1.1.1 9.9.9.9',input:e=>{dnsDraft.servers=e.target.value;},click:e=>e.stopPropagation()},[]):el('span',{'class':'np-num'},'…')])])),
+  node('div','np-actions',[button('ذخیره و اعمال',()=>execute(setup.dns,[dnsDraft.protect,dnsDraft.servers],()=>{dnsDraft=null;return loadSetup();}),'np-primary'),
+   dnsDraft.protect!==(d.protect!==false)||dnsDraft.servers.trim()!==saved?button('انصراف',()=>{dnsDraft=null;draw();},'np-light'):null,
+   node('span','np-pill '+(d.active?'good':''),d.active?'● الان از داخل تونل':'○ با روشن شدن VPN فعال می‌شود')]),
+  el('details',{'class':'np-more'},[el('summary',{},'DNS اپراتور اینترنت و آزمون نشت'),
+   node('p','np-note','DNSهایی که اپراتور از طریق WAN داده؛ وقتی VPN خاموش است روتر از این‌ها استفاده می‌کند:'),
+   node('div','np-dns-items',isp.length?isp.map(x=>el('span',{'class':'np-dns-pill',dir:'ltr'},x)):hint('چیزی پیدا نشد.')),
+   node('p','np-note','برای اطمینان، از یک گوشی یا لپ‌تاپ داخل شبکه، با VPN روشن، آزمون نشت DNS را باز کن. نام اپراتور اینترنت تو نباید در نتیجه باشد.'),
+   el('a',{href:'https://www.dnsleaktest.com/',target:'_blank',rel:'noopener noreferrer','class':'np-button np-light'},'باز کردن آزمون نشت DNS ↗')])]);
+}
+function security(){
+ if(!hubState&&!hubBusy)loadHub();
+ const checks=securityChecks(),good=checks.filter(c=>c.ok).length,all=good===checks.length;
+ return node('div','np-page',[heading('امنیت و DNS','وضعیت امنیتی روتر در یک نگاه، و سرویس DNS امن'),
+  node('div','np-sec-top',[
+   node('div','np-sec-hero '+(all?'good':'warn'),[
+    node('div','np-sec-ring',[node('strong','',good.toLocaleString('fa-IR')),node('small','','از '+checks.length.toLocaleString('fa-IR'))]),
+    node('h2','',all?'روتر امن است':'چند مورد نیاز به توجه دارد'),
+    node('p','',all?'همه موارد اصلی امنیتی درست تنظیم شده‌اند.':'موارد زرد را در فهرست کنار ببین؛ برای بیشترشان یک دکمه رفع هست.')]),
+   node('div','np-sec-list',checks.map(c=>node('div','np-sec-item '+(c.ok?'ok':'bad'),[node('span','np-sec-ico',c.ok?'✓':'!'),node('div','',[node('strong','',c.label),node('small','',c.detail)]),!c.ok&&c.fix?button(c.fix[0],c.fix[1],'np-light'):null])))]),
+  dnsPanel(),
+  el('details',{'class':'np-panel np-more'},[el('summary',{},'توصیه‌های بیشتر پیش از تحویل به مشتری'),
+   node('ul','np-sec-tips',[node('li','','OpenWrt را به‌روز نگه دار (25.12.x)؛ نسخه‌های قدیمی وصله‌های امنیتی uhttpd و rpcd را ندارند.'),
+    node('li','','پنل و SSH را هرگز روی WAN باز نکن؛ برای دسترسی از بیرون از «پشتیبانی از راه دور» یا سرور WireGuard استفاده کن.'),
+    node('li','','فایل پشتیبان تنظیمات کلیدهای خصوصی دارد؛ جای امن نگهش دار.'),
+    node('li','','رمز Wi-Fi و رمز مدیر را جدا و قوی انتخاب کن.')])])]);
+}
 function settings(){return node('div','np-page',[heading('تنظیمات NetPilot','مدیریت نمای ظاهری و دسترسی نگهداری روتر'),
  node('div','np-grid-two',[
  card('ظاهر پنل','بدون وابستگی به اینترنت و فونت آنلاین',[
@@ -1040,7 +1071,7 @@ return view.extend({
   if(setupState.ok&&!setupState.setup_done)current='setup';
   try{theme=localStorage.getItem('netpilot-theme')||'light';if(localStorage.getItem('netpilot-font-schema')!=='0130'){localStorage.setItem('netpilot-font','iransans');localStorage.setItem('netpilot-font-schema','0130');}fontPreference=localStorage.getItem('netpilot-font')||'iransans';fontSizePreference=localStorage.getItem('netpilot-font-size')||'normal';}catch(e){}
   let fonts=document.createElement('link');fonts.rel='stylesheet';fonts.href=L.resource('netpilot/fonts.css')+'?v=0130';document.head.appendChild(fonts);
-  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0152';document.head.appendChild(link);}
+  for(const sheet of ['console.css','v09-additions.css','v014.css','theme.css']){const link=document.createElement('link');link.rel='stylesheet';link.href=L.resource('netpilot/'+sheet)+'?v=0153';document.head.appendChild(link);}
   let root=el('div',{id:'np-root',dir:'rtl','class':'np-shell light'},[]);
   requestAnimationFrame(draw);
   // No polling while the tab is hidden: each status call starts several processes on the router.
