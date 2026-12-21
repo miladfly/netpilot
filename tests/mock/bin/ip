@@ -1,0 +1,8 @@
+#!/bin/sh
+# Records routing commands; "link show dev X" reports X as up when listed in $NP_MOCK/up.
+echo "ip $*" >> "$NP_MOCK/calls"
+case "$*" in
+ *"link show dev "*) dev="${*##* }"; grep -qx "$dev" "$NP_MOCK/up" 2>/dev/null && echo "5: $dev: <POINTOPOINT,UP,LOWER_UP> mtu 1420"; exit 0;;
+ "-4 rule del"*) exit 1;;
+esac
+exit 0

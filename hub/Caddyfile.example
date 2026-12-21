@@ -1,0 +1,17 @@
+# Caddy terminates TLS (automatic Let's Encrypt certificate) for both hub origins.
+# Replace support.example.com with the domain given to install.sh, then:
+#   sudo cp Caddyfile.example /etc/caddy/Caddyfile && sudo systemctl reload caddy
+#
+# The portal (staff sign-in and the routers' device API) and the proxy (the
+# customer's panel) are separate origins on purpose: a router's pages can then
+# never read or drive the staff portal.
+
+support.example.com {
+	reverse_proxy 127.0.0.1:8080
+}
+
+support.example.com:8443 {
+	reverse_proxy 127.0.0.1:8081 {
+		flush_interval -1
+	}
+}

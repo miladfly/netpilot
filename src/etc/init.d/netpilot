@@ -1,0 +1,22 @@
+#!/bin/sh /etc/rc.common
+# Re-applies the selected routing mode after boot. netpilot-boot-guard (START=18)
+# has already closed VPN-only paths before the network came up.
+START=95
+STOP=10
+start() {
+  # A power cycle during an unconfirmed LAN address change restores the old address.
+  [ ! -f /etc/netpilot/lan-migration/pending ] || /usr/libexec/netpilot/set-lan-ip.sh rollback >/tmp/netpilot-lan-boot-rollback.log 2>&1 || true
+  local mode
+  mode="$(uci -q get netpilot.main.proxy_mode || echo off)"
+  /usr/libexec/netpilot/apply-mode.sh "$mode" >/tmp/netpilot-start.log 2>&1 || /usr/libexec/netpilot/apply-mode.sh blocked >>/tmp/netpilot-start.log 2>&1
+}
+stop() {
+  # Stopping must never open a direct path for traffic that is meant to use the VPN.
+  local mode
+  mode="$(uci -q get netpilot.main.proxy_mode || echo off)"
+  if [ "$mode" = off ]; then
+    /usr/libexec/netpilot/apply-mode.sh off >/dev/null 2>&1 || true
+  else
+    /usr/libexec/netpilot/apply-mode.sh blocked >/dev/null 2>&1 || true
+  fi
+}

@@ -1,0 +1,3 @@
+#!/bin/sh
+[ "$1 $2" = "-u dnsmasq" ] && { echo 453; exit 0; }
+exec /usr/bin/id "$@"

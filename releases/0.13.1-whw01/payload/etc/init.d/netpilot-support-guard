@@ -1,9 +1,0 @@
-#!/bin/sh /etc/rc.common
-START=18
-boot() {
- # A reboot requires renewed customer consent, even before time synchronization.
- uci -q delete firewall.np_support || true
- uci -q delete firewall.np_support_zone || true
- uci commit firewall
- rm -f /etc/netpilot/support.expires /etc/netpilot/support.admin
-}

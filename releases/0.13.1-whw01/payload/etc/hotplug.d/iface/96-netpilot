@@ -1,7 +1,0 @@
-#!/bin/sh
-# Re-apply the selected tunnel after the physical uplink is restored.
-[ "$ACTION" = ifup ] && [ "$INTERFACE" = wan ] || exit 0
-MODE="$(uci -q get netpilot.main.proxy_mode || echo off)"
-[ "$MODE" = off ] && exit 0
-# Deferred on WAN up; one instance per hotplug event.
-/usr/libexec/netpilot/apply-mode.sh "$MODE" >/tmp/netpilot-hotplug.log 2>&1 &

@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Minimal uci stand-in for tests. State: $NP_MOCK/uci.json {config: {section: {".type": t, opt: str|list}}}."""
+import json, os, sys
+path = os.path.join(os.environ['NP_MOCK'], 'uci.json')
+db = json.load(open(path)) if os.path.exists(path) else {}
+args = [a for a in sys.argv[1:] if a not in ('-q',)]
+def save(): json.dump(db, open(path, 'w'), indent=1)
+def split(key):
+    parts = key.split('.', 2)
+    cfg, sec = parts[0], parts[1] if len(parts) > 1 else None
+    if sec and sec.startswith('@'):
+        typ, idx = sec[1:].split('[')
+        idx = int(idx.rstrip(']'))
+        names = [n for n, s in db.get(cfg, {}).items() if s['.type'] == typ]
+        sec = names[idx] if -len(names) <= idx < len(names) else None
+    return cfg, sec, parts[2] if len(parts) > 2 else None
+def fmt(v): return ' '.join(v) if isinstance(v, list) else v
+if not args: sys.exit(1)
+cmd = args[0]
+if cmd == 'get':
+    cfg, sec, opt = split(args[1])
+    s = db.get(cfg, {}).get(sec) if sec else None
+    if s is None: sys.exit(1)
+    if opt is None: print(s['.type']); sys.exit(0)
+    if opt not in s: sys.exit(1)
+    print(fmt(s[opt]))
+elif cmd == 'show':
+    cfgs = [args[1]] if len(args) > 1 else list(db)
+    for c in cfgs:
+        if c not in db: sys.exit(1)
+        for n, s in db[c].items():
+            print(f"{c}.{n}={s['.type']}")
+            for k, v in s.items():
+                if k == '.type': continue
+                print(f"{c}.{n}.{k}=" + (' '.join(f"'{x}'" for x in v) if isinstance(v, list) else f"'{v}'"))
+elif cmd in ('set', 'add_list'):
+    key, val = args[1].split('=', 1)
+    cfg, sec, opt = split(key)
+    if sec is None: sys.exit(1)
+    if opt is None: db.setdefault(cfg, {}).setdefault(sec, {})['.type'] = val
+    else:
+        s = db.setdefault(cfg, {}).get(sec)
+        if s is None: sys.exit(1)
+        if cmd == 'set': s[opt] = val
+        else:
+            cur = s.get(opt, []); cur = cur if isinstance(cur, list) else [cur]; s[opt] = cur + [val]
+    save()
+elif cmd == 'delete':
+    cfg, sec, opt = split(args[1])
+    s = db.get(cfg, {}).get(sec) if sec else None
+    if s is None: sys.exit(1)
+    if opt is None: del db[cfg][sec]
+    elif opt in s: del s[opt]
+    else: sys.exit(1)
+    save()
+elif cmd in ('commit', 'revert'): pass
+else: sys.exit(1)

@@ -1,0 +1,15 @@
+{
+  "admin/netpilot": {
+    "title": "NetPilot | \u0645\u0631\u06a9\u0632 \u06a9\u0646\u062a\u0631\u0644 \u0634\u0628\u06a9\u0647",
+    "order": 5,
+    "action": {
+      "type": "view",
+      "path": "netpilot/console"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-netpilot"
+      ]
+    }
+  }
+}
