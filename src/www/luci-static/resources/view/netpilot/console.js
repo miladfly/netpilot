@@ -1248,7 +1248,7 @@ function settings(){
  const st=setupState||{};
  if(!settingsDraft)settingsDraft={hostname:st.hostname||'',timezone:st.timezone||'UTC',password:'',password2:''};
  const d=settingsDraft,pw=strength(d.password),ver=st.version||'—';
- const target=st.target==='x86-64'?'VMware / x86':st.target==='whw01'?'Linksys WHW01':'OpenWrt';
+ const target=st.target==='x86-64'?'VMware / x86':st.target==='whw01'?'Linksys WHW01':st.target==='mx2000'?'Linksys MX2000':'OpenWrt';
  const zones=(st.timezones&&st.timezones.length?st.timezones:[d.timezone]);
  const rollback='sh /etc/netpilot-backup/latest/rollback.sh';
  const eye=el('button',{type:'button','class':'np-set-eye',title:'نمایش رمز',click:e=>{const i=$('set-pw');if(i){i.type=i.type==='password'?'text':'password';e.currentTarget.classList.toggle('on');}}},'👁');
@@ -1406,7 +1406,7 @@ function system(){
  const s=systemState||{},mem=s.memory||{},disk=s.disk||{},ready=!!s.board;
  const memUsed=Math.max(0,(mem.total||0)-(mem.available??mem.free??0)),memPct=mem.total?memUsed/mem.total*100:0;
  const diskPct=disk.total?disk.used/disk.total*100:0,cpus=s.cpus||1,load=(s.load||[])[0]||0,loadPct=load/cpus*100;
- const temp=s.temperature,ver=setupState.version||'',target='نسخه '+(setupState.target==='x86-64'?'VMware / x86':setupState.target==='whw01'?'WHW01':'OpenWrt');
+ const temp=s.temperature,ver=setupState.version||'',target='نسخه '+(setupState.target==='x86-64'?'VMware / x86':setupState.target==='whw01'?'WHW01':setupState.target==='mx2000'?'MX2000':'OpenWrt');
  return node('div','np-page',[
   heading('وضعیت سیستم','سلامت سخت‌افزار و نرم‌افزار روتر، زنده',button('↻ تازه‌سازی',loadSystem,'np-light')),
   node('div','np-sys-top',[

@@ -187,7 +187,7 @@ function autobestRun(){
  return reply(raw=='OK','سنجش همه سرورها شروع شد؛ اگر سرور بهتری پیدا شود، اتصال عوض می‌شود.');
 }
 function subscriptionAction(action,a){
- if(index(['add','refresh','test','link'],action)>=0&&(!exists('xray')||!exists('sing-box')))return reply(false,'مسیر اشتراک و لینک Outline در این نسخه به Xray و sing-box نیاز دارد؛ این دو موتور به علت محدودیت فضای WHW01 نصب نشده‌اند.');
+ if(index(['add','refresh','test','link'],action)>=0&&(!exists('xray')||!exists('sing-box')))return reply(false,trim(fs.readfile('/usr/share/netpilot/TARGET')||'')=='whw01'?'مسیر اشتراک و لینک Outline در این نسخه به Xray و sing-box نیاز دارد؛ این دو موتور به علت محدودیت فضای WHW01 نصب نشده‌اند.':'اشتراک و لینک‌ها به Xray و sing-box نیاز دارند. با SSH نصب کن: apk update && apk add xray-core sing-box kmod-tun');
  if(index(['refresh','delete','test'],action)>=0&&a.id!='manual'&&!(action=='test'&&a.id=='all')&&!valid(a.id,/^s[0-9a-f]{12}$/,13))return reply(false,'شناسه اشتراک نامعتبر');
  fs.mkdir('/etc/netpilot',0o700);fs.mkdir('/etc/netpilot/subscriptions',0o700);
  if(action=='refresh'){

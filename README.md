@@ -30,6 +30,7 @@ NetPilot روی LuCI نصب می‌شود: ورود، نشست و دسترسی�
 
 - **VMware (فایل OVA):** [راهنمای VMware](docs/install-vmware.md). ماشین را Import کن، کنسول را باز کن و ویزارد کنسول IP ثابت، اینترنت و رمز را تنظیم می‌کند.
 - **Linksys WHW01:** [راهنمای WHW01](docs/install-whw01.md).
+- **Linksys MX2000 (Atlas 6):** [راهنمای MX2000](docs/install-mx2000.md).
 - **روی OpenWrt موجود (x86-64):** همان روند WHW01 با فایل `x86-64`.
 
 خلاصه نصب روی روتری که OpenWrt دارد:
@@ -52,6 +53,7 @@ sh /etc/netpilot-backup/latest/rollback.sh
 |---|---|
 | [docs/install-vmware.md](docs/install-vmware.md) | ساخت و Import فایل OVA، نقش کارت‌های شبکه، ویزارد کنسول |
 | [docs/install-whw01.md](docs/install-whw01.md) | نصب، ارتقا و بازگشت روی WHW01 |
+| [docs/install-mx2000.md](docs/install-mx2000.md) | نصب OpenWrt و NetPilot روی Linksys MX2000 |
 | [docs/user-guide.md](docs/user-guide.md) | کار با پنل: پروفایل‌ها، مسیریابی، Failover، Bypass، پشتیبان |
 | [docs/architecture.md](docs/architecture.md) | نحوه کار مسیریابی، گارد، DNS، سرویس‌ها و فایل‌ها |
 | [docs/security.md](docs/security.md) | مدل امنیتی، تضمین‌ها و محدودیت‌ها |

@@ -10,7 +10,7 @@ W="$(mktemp -d)"; trap 'rm -rf "$W" dist' EXIT
 VERSION="$(cat VERSION)"
 
 sh tools/build-release.sh >/dev/null || { bad 'build-release.sh failed'; exit 1; }
-for target in whw01 x86-64; do
+for target in whw01 x86-64 mx2000; do
  T="dist/netpilot-$VERSION-$target.tar.gz"
  [ -f "$T" ] || { bad "$target: tarball missing"; continue; }
  (cd dist && sha256sum -c "netpilot-$VERSION-$target.tar.gz.sha256" >/dev/null) && ok "$target: tarball checksum" || bad "$target: tarball checksum"
@@ -23,7 +23,7 @@ for target in whw01 x86-64; do
  done
  [ "$(cat "$P/payload/usr/share/netpilot/TARGET")" = "$target" ] && ok "$target: target marker" || bad "$target: target marker"
  if [ "$target" = whw01 ]; then grep -q whw01-led "$P/manifest.txt" && ok 'whw01: LED service included' || bad 'whw01: LED service missing'
- else grep -q whw01 "$P/manifest.txt" && bad 'x86-64: WHW01 files leaked in' || ok 'x86-64: no WHW01 files'; fi
+ else grep -q whw01 "$P/manifest.txt" && bad "$target: WHW01 files leaked in" || ok "$target: no WHW01 files"; fi
  if grep -rlE 'BEGIN (OPENSSH|RSA|EC) PRIVATE KEY|PrivateKey *= *[A-Za-z0-9+/]{43}=' "$P/payload" >/dev/null; then bad "$target: private key material in payload"; else ok "$target: no key material"; fi
 done
 
