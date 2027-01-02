@@ -7,6 +7,7 @@
 #   set-lan-ip.sh rollback               return to the previous address
 #   set-lan-ip.sh preflight [ip] [mask]  check only
 #   set-lan-ip.sh status
+#   set-lan-ip.sh normalize              store ipaddr/netmask instead of CIDR (same address)
 #
 # A change made from the web panel cuts the browser off the old address. Unless
 # it is confirmed from the new address within $TIMEOUT seconds, the watchdog
@@ -31,6 +32,27 @@ prefix_of() {
   if [ "$V" = 1 ]; then [ "$SEEN0" = 0 ] || return 1; P=$((P + 1)); else SEEN0=1; fi
  done
  echo "$P"
+}
+
+mask_of_prefix() {
+ M=$(( (0xffffffff << (32 - $1)) & 0xffffffff ))
+ echo "$(( (M >> 24) & 255 )).$(( (M >> 16) & 255 )).$(( (M >> 8) & 255 )).$(( M & 255 ))"
+}
+# OpenWrt 25.12 writes the LAN as `list ipaddr '192.168.1.1/24'` with no netmask.
+# Every NetPilot reader expects ipaddr + netmask, so a single CIDR entry is
+# rewritten into that equivalent form. Several addresses are left alone.
+normalize() {
+ V="$(uci -q get network.lan.ipaddr || true)"
+ [ "$(echo "$V" | wc -w)" = 1 ] || return 0
+ case "$V" in */*) :;; *) return 0;; esac
+ A="${V%/*}"; P="${V#*/}"
+ valid_ip "$A" || return 0
+ case "$P" in ''|*[!0-9]*) return 0;; esac
+ [ "$P" -ge 1 ] && [ "$P" -le 32 ] || return 0
+ uci -q delete network.lan.ipaddr
+ uci set network.lan.ipaddr="$A"
+ uci set network.lan.netmask="$(mask_of_prefix "$P")"
+ uci commit network
 }
 
 TARGET="${2:-192.168.41.1}"
@@ -74,6 +96,7 @@ write_config() {
  PREFIX="$(prefix_of "$MASK")"
  SIZE=$(( 1 << (32 - PREFIX) ))
  if [ "$SIZE" -ge 256 ]; then START=100; LIMIT=150; else START=2; LIMIT=$(( SIZE - 4 )); [ "$LIMIT" -ge 1 ] || LIMIT=1; fi
+ uci -q delete network.lan.ipaddr
  uci set network.lan.ipaddr="$TARGET"
  uci set network.lan.netmask="$MASK"
  uci set dhcp.lan.start="$START"
@@ -84,7 +107,9 @@ write_config() {
 
 case "${1:-}" in
  preflight) preflight ;;
+ normalize) normalize ;;
  start)
+  normalize
   preflight || exit 1
   if [ "$(uci -q get network.lan.ipaddr || true)" = "$TARGET" ] && [ "$(uci -q get network.lan.netmask || true)" = "$MASK" ]; then
    log "LAN already uses $TARGET; nothing to change"; exit 0
@@ -104,6 +129,7 @@ case "${1:-}" in
   ;;
  apply)
   [ $# -ge 3 ] || { echo 'Usage: set-lan-ip.sh apply ip netmask' >&2; exit 2; }
+  normalize
   preflight || exit 1
   write_config
   /etc/init.d/network reload || true
@@ -133,5 +159,5 @@ case "${1:-}" in
   if [ -f "$BASE/pending" ]; then printf 'PENDING: %s\n' "$(cat "$BASE/pending")"
   else printf 'CONFIRMED: %s\n' "$(uci -q get network.lan.ipaddr || echo unknown)"; fi
   ;;
- *) echo 'Usage: set-lan-ip.sh preflight|start|apply|confirm|rollback|status [ip] [netmask]' >&2; exit 2 ;;
+ *) echo 'Usage: set-lan-ip.sh preflight|start|apply|confirm|rollback|status|normalize [ip] [netmask]' >&2; exit 2 ;;
 esac

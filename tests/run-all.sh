@@ -47,6 +47,9 @@ sh tests/apply-mode.test.sh || FAIL=1
 step 'setup module (validation, backup, restore)'
 sh tests/setup-module.test.sh || FAIL=1
 
+step 'LAN address in CIDR form (OpenWrt 25.12)'
+sh tests/lan-cidr.test.sh || FAIL=1
+
 step 'Xray links, subscription test and auto-best (real Xray)'
 sh tests/xray.test.sh || FAIL=1
 

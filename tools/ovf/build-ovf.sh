@@ -20,7 +20,7 @@
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 VERSION="$(cat "$ROOT/VERSION")"
-OPENWRT_VERSION="${OPENWRT_VERSION:-25.12.0}"
+OPENWRT_VERSION="${OPENWRT_VERSION:-25.12.7}"
 OPENWRT_MIRROR="${OPENWRT_MIRROR:-https://downloads.openwrt.org}"
 VM_MEMORY_MB="${VM_MEMORY_MB:-512}"
 VM_CPUS="${VM_CPUS:-1}"

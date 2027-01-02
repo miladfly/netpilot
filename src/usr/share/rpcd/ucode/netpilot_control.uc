@@ -2,6 +2,25 @@
 let fs = require('fs');
 let uci = require('uci');
 let bus = require('ubus').connect();
+// LAN-style address of a network section as [ip, mask]. OpenWrt 25.12 stores
+// `list ipaddr 'a.b.c.d/nn'` without netmask; older releases use ipaddr + netmask.
+function npAddr(c, sec) {
+	let v = c.get('network', sec, 'ipaddr'), m = c.get('network', sec, 'netmask');
+	if (type(v) == 'array') v = v[0];
+	v = (type(v) == 'string') ? v : '';
+	let p = match(v, /^([0-9.]+)\/([0-9]+)$/);
+	if (p) {
+		v = p[1];
+		let n = +p[2];
+		if (!m && n >= 1 && n <= 32) {
+			let o = [];
+			for (let i = 0; i < 4; i++) { let b = n >= 8 ? 8 : (n > 0 ? n : 0); push(o, 256 - (1 << (8 - b))); n -= b; }
+			m = join('.', o);
+		}
+	}
+	return [v, m || '255.255.255.0'];
+}
+
 function run(args) {
  let p = fs.popen(join(' ', map(args, a => "'" + replace(''+a, /'/g, "'\\''") + "'")), 'r');
  if (!p) return '';
@@ -296,7 +315,7 @@ function output(a) {
  let oct=split(a.ip,'.');if(+oct[3]==0||+oct[3]==255)return reply(false,'آدرس network یا broadcast مجاز نیست.');
  let busy=portBusy(c,a.device);
  if(busy)return reply(false,'این پورت در LAN/WAN استفاده می‌شود؛ کارت شبکه یا پورت آزاد انتخاب کنید.');
- let lan=c.get('network','lan','ipaddr')||'',mask=c.get('network','lan','netmask')||'255.255.255.0';
+ let la=npAddr(c,'lan'),lan=la[0],mask=la[1];
  if(ip(lan)&&((ipnum(lan)&ipnum(mask))==(ipnum(a.ip)&ipnum(mask))))return reply(false,'شبکه خروجی با LAN هم‌پوشانی دارد.');
  let w=bus.call('network.interface.wan','status',{})||{};
  for(let address in w['ipv4-address']||[]) {let bits=min(+address.mask,24);if((ipnum(address.address)>>(32-bits))==(ipnum(a.ip)>>(32-bits)))return reply(false,'شبکه خروجی با WAN هم‌پوشانی دارد.');}
@@ -345,7 +364,7 @@ function supportHub(a) {
 function deviceRoute(a) {
  if(!ip(a.ip)||index(['auto','direct','vpn'],a.route)<0||!valid(a.mac,/^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/,17))return reply(false,'IP، MAC یا مسیر نامعتبر');
  let c=uci.cursor(),inside=false;
- for(let name in ['lan','npout']){let addr=c.get('network',name,'ipaddr')||'',mask=c.get('network',name,'netmask')||'255.255.255.0';if(ip(addr)&&ip(mask)&&a.ip!=addr&&(ipnum(a.ip)&ipnum(mask))==(ipnum(addr)&ipnum(mask)))inside=true;}
+ for(let name in ['lan','npout']){let na=npAddr(c,name),addr=na[0],mask=na[1];if(ip(addr)&&ip(mask)&&a.ip!=addr&&(ipnum(a.ip)&ipnum(mask))==(ipnum(addr)&ipnum(mask)))inside=true;}
  if(!inside)return reply(false,'IP باید متعلق به LAN یا پورت خروجی باشد.');
  let id='route_'+replace(a.ip,/\./g,'_');
  if(a.route=='auto')c.delete('netpilot',id);else{c.set('netpilot',id,'device_route');c.set('netpilot',id,'ip',a.ip);c.set('netpilot',id,'route',a.route);c.set('netpilot',id,'mac',lc(a.mac));}

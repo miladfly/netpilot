@@ -4,6 +4,25 @@ let fs = require('fs');
 let uci = require('uci');
 let ubus = require('ubus').connect();
 
+// LAN-style address of a network section as [ip, mask]. OpenWrt 25.12 stores
+// `list ipaddr 'a.b.c.d/nn'` without netmask; older releases use ipaddr + netmask.
+function npAddr(c, sec) {
+	let v = c.get('network', sec, 'ipaddr'), m = c.get('network', sec, 'netmask');
+	if (type(v) == 'array') v = v[0];
+	v = (type(v) == 'string') ? v : '';
+	let p = match(v, /^([0-9.]+)\/([0-9]+)$/);
+	if (p) {
+		v = p[1];
+		let n = +p[2];
+		if (!m && n >= 1 && n <= 32) {
+			let o = [];
+			for (let i = 0; i < 4; i++) { let b = n >= 8 ? 8 : (n > 0 ? n : 0); push(o, 256 - (1 << (8 - b))); n -= b; }
+			m = join('.', o);
+		}
+	}
+	return [v, m || '255.255.255.0'];
+}
+
 function result(ok, message, extra) {
     let r = { ok: ok, message: message };
     if (extra) for (let k in extra) r[k] = extra[k];
@@ -65,7 +84,7 @@ function status() {
                     wan_device:configuredWan, lan_device:lanInterface,
                     wan_mapping_ok:!isGoogle || configuredWan == 'eth0',
                     wifi_bands:isVm ? 'not available in the VM' : (isGoogle ? '2.4GHz / 5GHz' : 'depends on hardware') },
-        lan_ip: c.get('network','lan','ipaddr') || '',
+        lan_ip: npAddr(c,'lan')[0],
         lan_pending: !!run(['/bin/sh','-c','test -f /etc/netpilot/lan-migration/pending && echo yes']),
         wan: { up: !!w.up, proto: c.get('network','wan','proto') || 'dhcp', ip: length(ips) ? ips[0].address : '-', ipv6: length(w6) ? w6[0].address : '-', device: w.device || '-', uptime: w.uptime || 0 },
         wifi: radios,

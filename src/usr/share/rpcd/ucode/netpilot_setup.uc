@@ -6,6 +6,25 @@ let fs = require('fs');
 let uci = require('uci');
 let bus = require('ubus').connect();
 
+// LAN-style address of a network section as [ip, mask]. OpenWrt 25.12 stores
+// `list ipaddr 'a.b.c.d/nn'` without netmask; older releases use ipaddr + netmask.
+function npAddr(c, sec) {
+	let v = c.get('network', sec, 'ipaddr'), m = c.get('network', sec, 'netmask');
+	if (type(v) == 'array') v = v[0];
+	v = (type(v) == 'string') ? v : '';
+	let p = match(v, /^([0-9.]+)\/([0-9]+)$/);
+	if (p) {
+		v = p[1];
+		let n = +p[2];
+		if (!m && n >= 1 && n <= 32) {
+			let o = [];
+			for (let i = 0; i < 4; i++) { let b = n >= 8 ? 8 : (n > 0 ? n : 0); push(o, 256 - (1 << (8 - b))); n -= b; }
+			m = join('.', o);
+		}
+	}
+	return [v, m || '255.255.255.0'];
+}
+
 function q(a) { return "'" + replace('' + a, /'/g, "'\\''") + "'"; }
 function run(args) {
 	let p = fs.popen(join(' ', map(args, q)) + ' 2>&1', 'r');
@@ -82,7 +101,7 @@ function state() {
 		hostname: sys ? (c.get('system', sys, 'hostname') || 'OpenWrt') : 'OpenWrt',
 		timezone: sys ? (c.get('system', sys, 'zonename') || 'UTC') : 'UTC',
 		timezones: sort(keys(ZONES)),
-		lan: { ip: c.get('network', 'lan', 'ipaddr') || '', mask: c.get('network', 'lan', 'netmask') || '255.255.255.0',
+		lan: { ip: npAddr(c, 'lan')[0], mask: npAddr(c, 'lan')[1],
 			device: c.get('network', 'lan', 'device') || '', pending: lanPending },
 		wan: { proto: c.get('network', 'wan', 'proto') || 'dhcp', ip: c.get('network', 'wan', 'ipaddr') || '',
 			mask: c.get('network', 'wan', 'netmask') || '', gateway: c.get('network', 'wan', 'gateway') || '',
@@ -119,7 +138,8 @@ function apply(a) {
 	for (let d in dns) if (!ip(d)) return reply(false, 'آدرس DNS نامعتبر است: ' + d);
 	if (proto == 'pppoe' && (!valid(a.pppoe_username, /^[^\r\n'"\\]+$/, 128) || !valid(a.pppoe_password || '', /^[^\r\n]*$/, 128))) return reply(false, 'نام کاربری یا رمز PPPoE نامعتبر است.');
 	let lanIp = a.lan_ip || '', lanMask = a.lan_mask || '255.255.255.0';
-	let lanChange = lanIp != '' && (lanIp != c.get('network', 'lan', 'ipaddr') || lanMask != (c.get('network', 'lan', 'netmask') || '255.255.255.0'));
+	let curLan = npAddr(c, 'lan');
+	let lanChange = lanIp != '' && (lanIp != curLan[0] || lanMask != curLan[1]);
 	if (lanChange) {
 		if (!ip(lanIp) || !maskOk(lanMask)) return reply(false, 'IP یا ماسک شبکه داخلی نامعتبر است.');
 		let pre = run(['/usr/libexec/netpilot/set-lan-ip.sh', 'preflight', lanIp, lanMask]);
@@ -172,7 +192,7 @@ function dnsSettings(a) {
 	c.commit('netpilot');
 	let mode = c.get('netpilot', 'main', 'proxy_mode') || 'off';
 	let out = run(['/usr/libexec/netpilot/apply-mode.sh', mode]);
-	if (!match(out, /^OK:/m)) return reply(false, 'تنظیم ذخیره شد ولی اعمال آن ناموفق بود: ' + shortOutput(out));
+	if (!match(out, /(^|\n)OK:/)) return reply(false, 'تنظیم ذخیره شد ولی اعمال آن ناموفق بود: ' + shortOutput(out));
 	return reply(true, a.protect ? 'محافظت DNS فعال است؛ پرس‌وجوهای DNS روتر از داخل تونل ارسال می‌شوند.' : 'محافظت DNS خاموش شد.');
 }
 

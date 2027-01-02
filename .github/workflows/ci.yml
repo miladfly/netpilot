@@ -22,7 +22,10 @@ jobs:
 
       - name: Build ucode
         run: |
-          git clone --depth 1 https://github.com/jow-/ucode.git /tmp/ucode
+          # The ucode OpenWrt 25.12.7 ships (package/utils/ucode PKG_SOURCE_VERSION).
+          # A newer ucode accepts syntax the router rejects, e.g. the /m regex flag.
+          git clone https://github.com/jow-/ucode.git /tmp/ucode
+          git -C /tmp/ucode checkout b885dd0fe1e974551fb1233ca5f3aa74d80b74d9
           cmake -S /tmp/ucode -B /tmp/ucode/build -DCMAKE_BUILD_TYPE=Release \
             -DUBUS_SUPPORT=OFF -DUCI_SUPPORT=OFF -DULOOP_SUPPORT=OFF -DRTNL_SUPPORT=OFF \
             -DNL80211_SUPPORT=OFF -DDIGEST_SUPPORT=OFF

@@ -25,6 +25,17 @@ ask() { # prompt default -> REPLY
 valid_ip() {
  echo "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' && echo "$1" | awk -F. '{ for (i = 1; i <= 4; i++) if ($i > 255) exit 1 }'
 }
+# LAN address and mask; OpenWrt 25.12 stores `list ipaddr 'a.b.c.d/nn'` without netmask.
+lan_addr() {
+ LANIP="$(uci -q get network.lan.ipaddr | awk '{print $1}')"; MASK="$(uci -q get network.lan.netmask || true)"
+ case "$LANIP" in
+  */*) P="${LANIP#*/}"; LANIP="${LANIP%/*}"
+   case "$P" in ''|*[!0-9]*) :;; *) if [ -z "$MASK" ] && [ "$P" -ge 1 ] && [ "$P" -le 32 ]; then
+    M=$(( (0xffffffff << (32 - P)) & 0xffffffff ))
+    MASK="$(( (M >> 24) & 255 )).$(( (M >> 16) & 255 )).$(( (M >> 8) & 255 )).$(( M & 255 ))"; fi;; esac;;
+ esac
+ [ -n "$MASK" ] || MASK=255.255.255.0
+}
 pause() { printf '\nEnter برای ادامه... '; read -r _ || exit 0; }
 
 lan_bridge_section() {
@@ -34,7 +45,7 @@ ports() { ls /sys/class/net 2>/dev/null | grep -E '^(eth|lan|wan)[0-9]*$'; }
 link_of() { [ "$(cat "/sys/class/net/$1/carrier" 2>/dev/null)" = 1 ] && echo 'کابل وصل' || echo 'بدون لینک'; }
 
 status() {
- LANIP="$(uci -q get network.lan.ipaddr)"; MASK="$(uci -q get network.lan.netmask)"
+ lan_addr
  WANPROTO="$(uci -q get network.wan.proto || echo none)"
  WANIP="$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -q -e '@["ipv4-address"][0].address')"
  BR="$(lan_bridge_section)"
@@ -48,7 +59,7 @@ status() {
 }
 
 set_lan() {
- CUR="$(uci -q get network.lan.ipaddr)"; CURM="$(uci -q get network.lan.netmask || echo 255.255.255.0)"
+ lan_addr; CUR="$LANIP"; CURM="$MASK"
  echo; echo "${B}IP ثابت شبکه داخلی${N} — آدرسی که از کامپیوترهای شبکه برای ورود به پنل استفاده می‌شود."
  while :; do
   ask 'آدرس IP' "$CUR"; IP="$REPLY"
@@ -144,7 +155,7 @@ quick() {
  if grep -Eq '^root:(\*|!)?:' /etc/shadow 2>/dev/null; then set_password; fi
  mkdir -p /etc/netpilot; date +%s > /etc/netpilot/setup-done
  status
- echo; ok "اکنون از کامپیوتری در شبکه داخلی به http://$(uci -q get network.lan.ipaddr)/ برو."
+ echo; ok "اکنون از کامپیوتری در شبکه داخلی به http://$(lan_addr; echo "$LANIP")/ برو."
 }
 
 [ "$(id -u)" = 0 ] || { echo 'run as root'; exit 1; }

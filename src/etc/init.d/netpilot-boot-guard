@@ -5,8 +5,8 @@ boot() {
  NP_NO_DNS_RESTART=1 /usr/libexec/netpilot/bypass.sh apply >/dev/null 2>&1 || true
  MODE="$(uci -q get netpilot.main.proxy_mode || echo off)"
  if [ "$MODE" = off ]; then
-  NP_NO_DNS_RESTART=1 /usr/libexec/netpilot/apply-mode.sh off
+  NP_BOOT=1 NP_NO_DNS_RESTART=1 /usr/libexec/netpilot/apply-mode.sh off
  else
-  NP_NO_DNS_RESTART=1 /usr/libexec/netpilot/apply-mode.sh blocked
+  NP_BOOT=1 NP_NO_DNS_RESTART=1 /usr/libexec/netpilot/apply-mode.sh blocked
  fi
 }

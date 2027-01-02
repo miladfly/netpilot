@@ -4,6 +4,25 @@ let fs = require('fs');
 let uci = require('uci');
 let ubus = require('ubus').connect();
 let P = '/etc/netpilot/manual4.rules';
+// LAN-style address of a network section as [ip, mask]. OpenWrt 25.12 stores
+// `list ipaddr 'a.b.c.d/nn'` without netmask; older releases use ipaddr + netmask.
+function npAddr(c, sec) {
+	let v = c.get('network', sec, 'ipaddr'), m = c.get('network', sec, 'netmask');
+	if (type(v) == 'array') v = v[0];
+	v = (type(v) == 'string') ? v : '';
+	let p = match(v, /^([0-9.]+)\/([0-9]+)$/);
+	if (p) {
+		v = p[1];
+		let n = +p[2];
+		if (!m && n >= 1 && n <= 32) {
+			let o = [];
+			for (let i = 0; i < 4; i++) { let b = n >= 8 ? 8 : (n > 0 ? n : 0); push(o, 256 - (1 << (8 - b))); n -= b; }
+			m = join('.', o);
+		}
+	}
+	return [v, m || '255.255.255.0'];
+}
+
 function res(ok,message,extra) {
   let r = {ok:ok,message:message};
   if (extra) for (let k in extra) r[k] = extra[k];
@@ -71,15 +90,15 @@ function monitor() {
     if (mac(s.mac || '') && ipv4(s.ip || '')) push(reserv,{name:s.name||'دستگاه',mac:s.mac,ip:s.ip});
   });
   let range={start:+(c.get('dhcp','lan','start')||100),limit:+(c.get('dhcp','lan','limit')||150),leasetime:c.get('dhcp','lan','leasetime')||'12h',ignore:c.get('dhcp','lan','ignore')=='1'};
-  return {ok:true,device:dev,rx:rx,tx:tx,lan_ip:c.get('network','lan','ipaddr')||'',lan_mask:c.get('network','lan','netmask')||'',leases:leases,neighbors:neighbor,reservations:reserv,dhcp:range,route_mode:c.get('netpilot','main','proxy_mode')||'off'};
+  return {ok:true,device:dev,rx:rx,tx:tx,lan_ip:npAddr(c,'lan')[0],lan_mask:npAddr(c,'lan')[1],leases:leases,neighbors:neighbor,reservations:reserv,dhcp:range,route_mode:c.get('netpilot','main','proxy_mode')||'off'};
 }
 function saveDhcp(a) {
   let c=uci.cursor();
   let start=+a.start,limit=+a.limit;
   if (!valid(''+a.start,/^[0-9]{1,3}$/,3) || !valid(''+a.limit,/^[0-9]{1,3}$/,3) || start<2 || start>250 || limit<1 || start+limit>255) return res(false,'بازه DHCP معتبر نیست');
-  if (c.get('network','lan','netmask')!='255.255.255.0') return res(false,'این فرم برای شبکه LAN با ماسک /24 طراحی شده است');
+  if (npAddr(c,'lan')[1]!='255.255.255.0') return res(false,'این فرم برای شبکه LAN با ماسک /24 طراحی شده است');
   if (!valid(a.leasetime,/^[1-9][0-9]{0,4}[hmd]$/,6)) return res(false,'Lease Time مثل 12h یا 1d وارد شود');
-  let routerIp=c.get('network','lan','ipaddr')||'';
+  let routerIp=npAddr(c,'lan')[0];
   let oct=+(split(routerIp,'.')[3]||0);
   if (oct>=start && oct<start+limit) return res(false,'بازه DHCP نباید شامل IP خود روتر باشد');
   c.set('dhcp','lan','start',''+start);
@@ -92,8 +111,8 @@ function saveDhcp(a) {
 function reserve(a) {
   if(!mac(a.mac) || !ipv4(a.ip) || !hostname(a.name)) return res(false,'MAC، IP یا نام دستگاه نامعتبر است');
   a.mac=lc(a.mac);
-  let c=uci.cursor(), lan=c.get('network','lan','ipaddr')||'', mask=c.get('network','lan','netmask')||'';
-  let out=c.get('network','npout','ipaddr')||'';
+  let c=uci.cursor(), lan=npAddr(c,'lan')[0], mask=npAddr(c,'lan')[1];
+  let out=c.get('network','npout') ? npAddr(c,'npout')[0] : '';
   if((mask!='255.255.255.0' || !sameSubnet24(a.ip,lan) || a.ip==lan) && (!out || !sameSubnet24(a.ip,out) || a.ip==out)) return res(false,'IP باید در شبکه LAN /24 و متفاوت از IP روتر باشد');
   let conflict=false, target=null;
   c.foreach('dhcp','host',function(s){

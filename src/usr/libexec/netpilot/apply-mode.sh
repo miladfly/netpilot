@@ -220,7 +220,11 @@ if [ "$MODE" != off ] && [ "$MODE" != blocked ]; then
  uci -q delete firewall.netpilot_client_forward || true
 fi
 uci commit firewall
-/etc/init.d/firewall reload >/dev/null 2>&1 || { echo 'ERROR: firewall reload failed'; exit 1; }
+# At boot (boot-guard, START=18) the firewall is not running yet and netifd has no
+# interfaces, so fw4 cannot reload; it starts next (START=19) from the config committed above.
+if [ "${NP_BOOT:-0}" != 1 ]; then
+ /etc/init.d/firewall reload >/dev/null 2>&1 || { echo 'ERROR: firewall reload failed'; exit 1; }
+fi
 # Proxy must not capture locally originated VPN endpoints or Tailscale traffic.
 echo "$TUNIF" >/var/run/netpilot-active-device
 echo "$GUARD_NETS" >/var/run/netpilot-guard-networks
