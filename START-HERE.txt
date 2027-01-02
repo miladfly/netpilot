@@ -1,2 +1,0 @@
-VMware x86-64: sh install-vmware.sh
-No firmware flashing.

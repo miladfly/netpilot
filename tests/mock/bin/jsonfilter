@@ -1,0 +1,17 @@
+#!/bin/sh
+# jsonfilter stand-in: supports [-i file] -e @.a.b (dotted keys, numeric indexes).
+exec python3 -c '
+import json, sys
+a = sys.argv[1:]; src = None; expr = "@"
+while a:
+    k = a.pop(0)
+    if k == "-i": src = a.pop(0)
+    elif k == "-e": expr = a.pop(0)
+d = json.load(open(src) if src else sys.stdin)
+for part in (expr[2:].split(".") if expr != "@" else []):
+    if isinstance(d, list) and part.isdigit() and int(part) < len(d): d = d[int(part)]
+    elif isinstance(d, dict) and part in d: d = d[part]
+    else: sys.exit(1)
+if d is None: sys.exit(1)
+print(json.dumps(d) if isinstance(d, (dict, list)) else (str(d).lower() if isinstance(d, bool) else d))
+' "$@"

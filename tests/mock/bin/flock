@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "flock $*" >> "$NP_MOCK/calls"
+exit 0

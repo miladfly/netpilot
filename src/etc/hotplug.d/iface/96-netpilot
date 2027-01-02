@@ -1,0 +1,13 @@
+#!/bin/sh
+# Re-applies the selected mode when the uplink returns, and rebuilds the guard
+# when a guarded network (guest Wi-Fi, VLAN) comes up on a device it does not
+# cover yet. Tunnel interfaces coming up never trigger a re-apply.
+[ "$ACTION" = ifup ] || exit 0
+MODE="$(uci -q get netpilot.main.proxy_mode || echo off)"
+[ "$MODE" = off ] && exit 0
+if [ "$INTERFACE" != wan ]; then
+ case " $(cat /var/run/netpilot-guard-networks 2>/dev/null) " in *" $INTERFACE "*) :;; *) exit 0;; esac
+ case " $(cat /var/run/netpilot-guard-devices 2>/dev/null) " in *" ${DEVICE:-} "*) exit 0;; esac
+fi
+# Deferred; apply-mode.sh serialises itself with a lock.
+/usr/libexec/netpilot/apply-mode.sh "$MODE" >/tmp/netpilot-hotplug.log 2>&1 &

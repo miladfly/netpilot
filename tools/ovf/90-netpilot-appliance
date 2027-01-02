@@ -1,0 +1,19 @@
+#!/bin/sh
+# First boot of the NetPilot VMware appliance (runs once from /etc/uci-defaults).
+# Hostname and console banner only; addressing stays OpenWrt's default
+# (LAN 192.168.1.1 on eth0, WAN DHCP on eth1) until the console setup changes it.
+uci -q batch <<'UCI'
+set system.@system[0].hostname='NetPilot'
+set system.@system[0].zonename='Asia/Tehran'
+set system.@system[0].timezone='<+0330>-3:30'
+commit system
+UCI
+sh /usr/libexec/netpilot/postinst.sh --image >/dev/null 2>&1 || true
+cat >> /etc/banner <<'BANNER'
+ NetPilot VMware appliance
+ ------------------------------------------------------------
+  Console setup:  netpilot-setup        Status:  netpilot-setup --status
+  Adapter 1 = eth0 = LAN      Adapter 2 = eth1 = WAN
+ ------------------------------------------------------------
+BANNER
+exit 0

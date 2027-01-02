@@ -1,0 +1,18 @@
+#!/bin/sh /etc/rc.common
+# Outbound reverse SSH tunnel to the NetPilot support hub. Never enabled at boot:
+# support-hub.uc starts it for one customer-approved session and stops it again.
+USE_PROCD=1
+RUN=/var/run/netpilot-support
+
+start_service() {
+ [ -s "$RUN/tunnel.env" ] && [ -s "$RUN/id_ed25519" ] || return 0
+ . "$RUN/tunnel.env"
+ procd_open_instance
+ procd_set_param env HOME="$RUN"
+ procd_set_param command dbclient -N -T -K 25 -I 0 -o ExitOnForwardFailure=yes \
+  -i "$RUN/id_ed25519" -p "$NP_SSH_PORT" -R "127.0.0.1:$NP_PORT:127.0.0.1:$NP_TARGET" "$NP_USER@$NP_HOST"
+ # Keep retrying through network drops for as long as the session lasts.
+ procd_set_param respawn 0 10 0
+ procd_set_param stderr 1
+ procd_close_instance
+}
