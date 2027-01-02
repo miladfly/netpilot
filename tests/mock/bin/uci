@@ -53,5 +53,11 @@ elif cmd == 'delete':
     elif opt in s: del s[opt]
     else: sys.exit(1)
     save()
+elif cmd == 'add':
+    cfg, typ = args[1], args[2]
+    c = db.setdefault(cfg, {})
+    name = 'cfg%06x' % (len(c) + 1)
+    c[name] = {'.type': typ}
+    save(); print(name)
 elif cmd in ('commit', 'revert'): pass
 else: sys.exit(1)

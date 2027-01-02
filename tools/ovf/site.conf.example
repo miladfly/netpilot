@@ -1,0 +1,17 @@
+# Example site preset for tools/ovf/build-ovf.sh --site. Copy it, fill it in,
+# keep your copy out of git (it describes your network). No secrets go here.
+SITE_NAME=office
+# LAN: the side that routes traffic into NetPilot (a firewall VLAN, a switch...)
+LAN_IP=192.168.12.252
+LAN_MASK=255.255.255.248
+# 0 = no DHCP on the LAN (right for a small transfer subnet to a firewall)
+LAN_DHCP=0
+# WAN: the uplink NetPilot uses to reach the internet
+WAN_PROTO=static
+WAN_IP=192.168.14.253
+WAN_MASK=255.255.255.252
+WAN_GATEWAY=192.168.14.254
+WAN_DNS="1.1.1.1 8.8.8.8"
+# Return routes to the client networks behind the LAN firewall
+ROUTES="192.168.0.0/16 via 192.168.12.254; 10.81.250.0/24 via 192.168.12.254"
+TIMEZONE=Asia/Tehran

@@ -53,6 +53,9 @@ sh tests/lan-cidr.test.sh || FAIL=1
 step 'console setup language (VGA console is ASCII only)'
 sh tests/console-setup.test.sh || FAIL=1
 
+step 'OVA site preset (site-defaults.sh)'
+sh tests/site-preset.test.sh || FAIL=1
+
 step 'Xray links, subscription test and auto-best (real Xray)'
 sh tests/xray.test.sh || FAIL=1
 

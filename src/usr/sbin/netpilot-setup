@@ -151,6 +151,45 @@ set_wan() {
  if [ -n "$WANIP" ]; then ok "$(t 'WAN متصل شد:' 'WAN is up:') $WANIP"; else warn "$(t 'هنوز آدرسی دریافت نشده؛ کابل یا تنظیمات شبکه VMware را بررسی کن.' 'No address yet; check the cable or the VMware network settings.')"; fi
 }
 
+# Static routes on the LAN: return path to client networks behind a firewall.
+list_routes() {
+ N=0
+ for S in $(uci -q show network | sed -n "s/^network\.\([^.=]*\)=route$/\1/p"); do
+  N=$((N + 1))
+  echo "  $N) $(uci -q get "network.$S.target") via $(uci -q get "network.$S.gateway") ($(uci -q get "network.$S.interface"))"
+ done
+ [ "$N" != 0 ] || echo "  $(t 'مسیری تعریف نشده است.' 'No routes defined.')"
+}
+set_routes() {
+ echo; echo "${B}$(t 'مسیرهای برگشت (Static routes)' 'Return routes (static routes)')${N} $D $(t 'شبکه‌های پشت فایروال که باید از LAN برگردند.' 'networks behind the firewall, reached back through the LAN.')"
+ list_routes
+ echo "  a) $(t 'افزودن' 'Add')   d) $(t 'حذف' 'Delete')   0) $(t 'بازگشت' 'Back')"
+ ask "$(t 'انتخاب' 'Choice')" 0
+ case "$REPLY" in
+  a|A)
+   ask "$(t 'شبکه مقصد (مثلاً 10.81.250.0/24)' 'Target network (e.g. 10.81.250.0/24)')" ''; RT="$REPLY"
+   case "$RT" in */*) :;; *) err "$(t 'به شکل a.b.c.d/nn وارد کن.' 'Use the form a.b.c.d/nn.')"; return;; esac
+   RP="${RT#*/}"
+   valid_ip "${RT%/*}" || { err "$(t 'آدرس نامعتبر است.' 'Invalid address.')"; return; }
+   case "$RP" in ''|*[!0-9]*) err "$(t 'آدرس نامعتبر است.' 'Invalid address.')"; return;; esac
+   [ "$RP" -ge 1 ] && [ "$RP" -le 32 ] || { err "$(t 'آدرس نامعتبر است.' 'Invalid address.')"; return; }
+   ask 'Gateway' ''; RG="$REPLY"
+   valid_ip "$RG" || { err "$(t 'آدرس نامعتبر است.' 'Invalid address.')"; return; }
+   uci add network route >/dev/null
+   uci set network.@route[-1].interface='lan'
+   uci set network.@route[-1].target="$RT"
+   uci set network.@route[-1].gateway="$RG"
+   uci commit network; /etc/init.d/network reload >/dev/null 2>&1
+   ok "$RT via $RG";;
+  d|D)
+   ask "$(t 'شماره مسیر' 'Route number')" ''; I="$REPLY"
+   S="$(uci -q show network | sed -n "s/^network\.\([^.=]*\)=route$/\1/p" | sed -n "${I}p" 2>/dev/null)"
+   [ -n "$S" ] || { err "$(t 'انتخاب نامعتبر' 'Invalid choice')"; return; }
+   uci delete "network.$S"; uci commit network; /etc/init.d/network reload >/dev/null 2>&1
+   ok "$(t 'حذف شد.' 'Deleted.')";;
+ esac
+}
+
 set_password() {
  echo; echo "${B}$(t 'رمز مدیر (root)' 'Admin password (root)')${N} $D $(t 'برای ورود به پنل و SSH.' 'for the web panel and SSH.')"
  passwd root
@@ -193,6 +232,7 @@ while :; do
  echo "  ${B}4${N}) $(t 'نقش کارت‌های شبکه (LAN / WAN)' 'Network card roles (LAN / WAN)')"
  echo "  ${B}5${N}) $(t 'رمز مدیر' 'Admin password')"
  echo "  ${B}6${N}) $(t 'منطقه زمانی' 'Time zone')"
+echo "  ${B}7${N}) $(t 'مسیرهای برگشت (Static routes)' 'Return routes (static routes)')"
  echo "  ${B}L${N}) $(t 'English' 'Farsi / Persian (readable over SSH)')"
  echo "  ${B}0${N}) $(t 'خروج' 'Exit')"
  ask "$(t 'انتخاب' 'Choice')" 0
@@ -203,6 +243,7 @@ while :; do
   4) set_ports; pause;;
   5) set_password; pause;;
   6) set_timezone; pause;;
+  7) set_routes; pause;;
   l|L) if [ "$NPL" = en ]; then NPL=fa; else NPL=en; fi; marks;;
   0|q) mkdir -p /etc/netpilot; [ -f /etc/netpilot/setup-done ] || date +%s > /etc/netpilot/setup-done; exit 0;;
  esac

@@ -3,6 +3,8 @@
 #
 #   tools/ovf/build-ovf.sh                       full build with the OpenWrt Image Builder
 #   tools/ovf/build-ovf.sh --image disk.img.gz   package an image built elsewhere
+#   tools/ovf/build-ovf.sh --site site.conf      preset LAN/WAN/routes (tools/ovf/site.conf.example);
+#                                                the console setup then does not start by itself
 #
 # Environment:
 #   OPENWRT_VERSION  OpenWrt release for the Image Builder (default below)
@@ -28,14 +30,21 @@ VM_DISK_MB="${VM_DISK_MB:-256}"
 OUT="$ROOT/dist"
 NAME="netpilot-$VERSION-vmware"
 IMAGE=''
+SITE=''
 
 while [ $# -gt 0 ]; do
  case "$1" in
   --image) IMAGE="$2"; shift 2;;
+  --site) SITE="$2"; shift 2;;
   -h|--help) sed -n '2,20p' "$0"; exit 0;;
   *) echo "unknown option: $1" >&2; exit 2;;
  esac
 done
+if [ -n "$SITE" ]; then
+ [ -z "$IMAGE" ] || { echo '--site needs a full build, not --image' >&2; exit 2; }
+ SITE_SCRIPT="$(sh "$ROOT/tools/ovf/site-defaults.sh" "$SITE")" || exit 1
+ NAME="$NAME-$(sed -n 's/^SITE_NAME=//p' "$SITE" | tr -d "\"'")"
+fi
 command -v qemu-img >/dev/null || { echo 'qemu-img is required (apt install qemu-utils)' >&2; exit 1; }
 mkdir -p "$OUT"
 WORK="$(mktemp -d)"
@@ -58,6 +67,7 @@ if [ -z "$IMAGE" ]; then
  cp -R "$WORK/netpilot-$VERSION-x86-64/payload" "$FILES"
  mkdir -p "$FILES/etc/uci-defaults"
  cp "$ROOT/tools/ovf/90-netpilot-appliance" "$FILES/etc/uci-defaults/90-netpilot-appliance"
+ [ -z "$SITE" ] || { printf '%s\n' "$SITE_SCRIPT" > "$FILES/etc/uci-defaults/91-netpilot-site"; echo "NetPilot: site preset $(basename "$SITE")"; }
 
  IB="openwrt-imagebuilder-$OPENWRT_VERSION-x86-64.Linux-x86_64"
  URL="$OPENWRT_MIRROR/releases/$OPENWRT_VERSION/targets/x86/64"
