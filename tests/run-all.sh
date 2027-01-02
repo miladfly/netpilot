@@ -50,6 +50,9 @@ sh tests/setup-module.test.sh || FAIL=1
 step 'LAN address in CIDR form (OpenWrt 25.12)'
 sh tests/lan-cidr.test.sh || FAIL=1
 
+step 'console setup language (VGA console is ASCII only)'
+sh tests/console-setup.test.sh || FAIL=1
+
 step 'Xray links, subscription test and auto-best (real Xray)'
 sh tests/xray.test.sh || FAIL=1
 

@@ -54,13 +54,17 @@ sh tools/ovf/build-ovf.sh
 
 ماشین را روشن کن و کنسول VMware را باز کن. وقتی پیام `Please press Enter to activate this console` ظاهر شد، Enter بزن. در اولین ورود، **ویزارد NetPilot خودکار باز می‌شود**:
 
+صفحه کنسول VMware فونت فارسی ندارد و متن راست‌به‌چپ را نمی‌چیند، پس ویزارد آنجا **انگلیسی** نمایش داده می‌شود. از طریق SSH یا کنسول سریال فارسی است. با گزینه `L` یا `netpilot-setup --lang fa` (یا `en`) می‌توانی زبان را عوض کنی.
+
 ```
-  1) راه‌اندازی سریع (همه مراحل)
-  2) IP ثابت شبکه داخلی
-  3) اتصال اینترنت (DHCP / IP ثابت / PPPoE)
-  4) نقش کارت‌های شبکه (LAN / WAN)
-  5) رمز مدیر
-  6) منطقه زمانی
+  1) Quick setup (all steps)
+  2) Static LAN address
+  3) Internet connection (DHCP / static IP / PPPoE)
+  4) Network card roles (LAN / WAN)
+  5) Admin password
+  6) Time zone
+  L) Farsi / Persian (readable over SSH)
+  0) Exit
 ```
 
 گزینه ۱ همه مراحل را به ترتیب انجام می‌دهد:
@@ -75,6 +79,7 @@ sh tools/ovf/build-ovf.sh
 ```sh
 netpilot-setup
 netpilot-setup --status
+netpilot-setup --lang fa
 ```
 
 ## ۴. ورود به پنل

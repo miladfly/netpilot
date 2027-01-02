@@ -3,6 +3,10 @@
 #
 #   netpilot-setup            interactive menu
 #   netpilot-setup --status   print addresses and exit
+#   netpilot-setup --lang en|fa   choose the language (also NETPILOT_LANG)
+#
+# The Linux text console (VMware/VGA screen, tty1...) has no Persian font and no
+# right-to-left shaping, so the menu is English there and Persian over SSH/serial.
 #
 # Meant for the first minutes of a VMware/OVF install, before the web panel is
 # reachable: give the LAN a static address, choose which network card is LAN and
@@ -14,9 +18,23 @@ LANIP_SH=/usr/libexec/netpilot/set-lan-ip.sh
 B="$(printf '\033[1m')"; G="$(printf '\033[32m')"; Y="$(printf '\033[33m')"; R="$(printf '\033[31m')"; N="$(printf '\033[0m')"
 [ -t 1 ] || { B=''; G=''; Y=''; R=''; N=''; }
 
-ok() { echo "${G}✔${N} $*"; }
+# Language: --lang / NETPILOT_LANG, otherwise English on a VGA text console.
+NPL="${NETPILOT_LANG:-}"
+[ "${1:-}" != --lang ] || { NPL="${2:-}"; shift 2; }
+if [ "$NPL" != en ] && [ "$NPL" != fa ]; then
+ NPL=fa
+ # OpenWrt's busybox has no `tty`; the VMware/VGA screen is tty1 (inittab), serial is ttyS0.
+ case "$(readlink /proc/$$/fd/0 2>/dev/null)" in /dev/tty[0-9]*) NPL=en;; esac
+ [ "${TERM:-}" != linux ] || NPL=en
+fi
+t() { if [ "$NPL" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+# The VGA console font lacks ✔ ✘ and the long dash, so English mode uses ASCII.
+marks() { if [ "$NPL" = en ]; then OKM='[OK]'; ERRM='[X]'; D='-'; else OKM='✔'; ERRM='✘'; D='—'; fi; }
+marks
+
+ok() { echo "${G}${OKM}${N} $*"; }
 warn() { echo "${Y}!${N} $*"; }
-err() { echo "${R}✘${N} $*"; }
+err() { echo "${R}${ERRM}${N} $*"; }
 ask() { # prompt default -> REPLY
  if [ -n "${2:-}" ]; then printf '%s [%s]: ' "$1" "$2"; else printf '%s: ' "$1"; fi
  read -r REPLY || exit 0
@@ -36,13 +54,13 @@ lan_addr() {
  esac
  [ -n "$MASK" ] || MASK=255.255.255.0
 }
-pause() { printf '\nEnter برای ادامه... '; read -r _ || exit 0; }
+pause() { printf '\n%s ' "$(t 'Enter برای ادامه...' 'Press Enter to continue...')"; read -r _ || exit 0; }
 
 lan_bridge_section() {
  uci -q show network | sed -n "s/^network\.\([^.]*\)\.name='br-lan'$/\1/p" | head -1
 }
 ports() { ls /sys/class/net 2>/dev/null | grep -E '^(eth|lan|wan)[0-9]*$'; }
-link_of() { [ "$(cat "/sys/class/net/$1/carrier" 2>/dev/null)" = 1 ] && echo 'کابل وصل' || echo 'بدون لینک'; }
+link_of() { [ "$(cat "/sys/class/net/$1/carrier" 2>/dev/null)" = 1 ] && t 'کابل وصل' 'cable connected' || t 'بدون لینک' 'no link'; }
 
 status() {
  lan_addr
@@ -50,40 +68,40 @@ status() {
  WANIP="$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -q -e '@["ipv4-address"][0].address')"
  BR="$(lan_bridge_section)"
  echo
- echo "${B}NetPilot $(cat /usr/share/netpilot/VERSION 2>/dev/null) — $(uci -q get system.@system[0].hostname)${N}"
- echo "  شبکه داخلی (LAN):  ${LANIP:-?}/${MASK:-?}   پورت: $( [ -n "$BR" ] && uci -q get "network.$BR.ports" || uci -q get network.lan.device)"
- echo "  اینترنت (WAN):      ${WANPROTO}   پورت: $(uci -q get network.wan.device || echo -)   IP: ${WANIP:-ندارد}"
- echo "  پنل مدیریت:        ${B}http://${LANIP}/${N}"
- if grep -Eq '^root:(\*|!)?:' /etc/shadow 2>/dev/null; then warn 'رمز مدیر تنظیم نشده است.'; fi
- [ ! -f /etc/netpilot/lan-migration/pending ] || warn "تغییر IP در انتظار تأیید: $(cat /etc/netpilot/lan-migration/pending)"
+ echo "${B}NetPilot $(cat /usr/share/netpilot/VERSION 2>/dev/null) $D $(uci -q get system.@system[0].hostname)${N}"
+ echo "  $(t 'شبکه داخلی (LAN):' 'LAN (local network):')  ${LANIP:-?}/${MASK:-?}   $(t 'پورت:' 'port:') $( [ -n "$BR" ] && uci -q get "network.$BR.ports" || uci -q get network.lan.device)"
+ echo "  $(t 'اینترنت (WAN):     ' 'WAN (internet):      ') ${WANPROTO}   $(t 'پورت:' 'port:') $(uci -q get network.wan.device || echo -)   IP: ${WANIP:-$(t 'ندارد' 'none')}"
+ echo "  $(t 'پنل مدیریت:       ' 'Web panel:          ') ${B}http://${LANIP}/${N}"
+ if grep -Eq '^root:(\*|!)?:' /etc/shadow 2>/dev/null; then warn "$(t 'رمز مدیر تنظیم نشده است.' 'The admin (root) password is not set.')"; fi
+ [ ! -f /etc/netpilot/lan-migration/pending ] || warn "$(t 'تغییر IP در انتظار تأیید:' 'LAN change waiting for confirmation:') $(cat /etc/netpilot/lan-migration/pending)"
 }
 
 set_lan() {
  lan_addr; CUR="$LANIP"; CURM="$MASK"
- echo; echo "${B}IP ثابت شبکه داخلی${N} — آدرسی که از کامپیوترهای شبکه برای ورود به پنل استفاده می‌شود."
+ echo; echo "${B}$(t 'IP ثابت شبکه داخلی' 'Static LAN address')${N} $D $(t 'آدرسی که از کامپیوترهای شبکه برای ورود به پنل استفاده می‌شود.' 'the address computers on the network use to open the panel.')"
  while :; do
-  ask 'آدرس IP' "$CUR"; IP="$REPLY"
-  valid_ip "$IP" || { err 'آدرس نامعتبر است.'; continue; }
-  ask 'ماسک شبکه' "$CURM"; MASK="$REPLY"
-  valid_ip "$MASK" || { err 'ماسک نامعتبر است.'; continue; }
+  ask "$(t 'آدرس IP' 'IP address')" "$CUR"; IP="$REPLY"
+  valid_ip "$IP" || { err "$(t 'آدرس نامعتبر است.' 'Invalid address.')"; continue; }
+  ask "$(t 'ماسک شبکه' 'Netmask')" "$CURM"; MASK="$REPLY"
+  valid_ip "$MASK" || { err "$(t 'ماسک نامعتبر است.' 'Invalid netmask.')"; continue; }
   break
  done
- if OUT="$($LANIP_SH apply "$IP" "$MASK" 2>&1)"; then ok "آدرس شبکه داخلی: $IP/$MASK"; echo "  پنل: http://$IP/"
+ if OUT="$($LANIP_SH apply "$IP" "$MASK" 2>&1)"; then ok "$(t 'آدرس شبکه داخلی:' 'LAN address:') $IP/$MASK"; echo "  $(t 'پنل:' 'Panel:') http://$IP/"
  else err "${OUT#NetPilot LAN: }"; fi
 }
 
 set_ports() {
- echo; echo "${B}نقش کارت‌های شبکه${N}"
+ echo; echo "${B}$(t 'نقش کارت‌های شبکه' 'Network card roles')${N}"
  PORTS="$(ports)"
- [ -n "$PORTS" ] || { err 'کارت شبکه‌ای پیدا نشد.'; return; }
+ [ -n "$PORTS" ] || { err "$(t 'کارت شبکه‌ای پیدا نشد.' 'No network card found.')"; return; }
  for P in $PORTS; do echo "  $P  $(cat "/sys/class/net/$P/address" 2>/dev/null)  ($(link_of "$P"))"; done
- echo "  در VMware معمولاً Network Adapter 1 = eth0 و Network Adapter 2 = eth1 است."
+ echo "  $(t 'در VMware معمولاً Network Adapter 1 = eth0 و Network Adapter 2 = eth1 است.' 'In VMware, Network Adapter 1 is usually eth0 and Network Adapter 2 is eth1.')"
  BR="$(lan_bridge_section)"
- ask 'پورت LAN' "$( [ -n "$BR" ] && uci -q get "network.$BR.ports" | awk '{print $1}' || echo eth0)"; L="$REPLY"
- ask 'پورت WAN (خالی = بدون WAN)' "$(uci -q get network.wan.device || echo eth1)"; W="$REPLY"
- echo "$PORTS" | grep -qx "$L" || { err "پورت $L وجود ندارد."; return; }
- [ -z "$W" ] || echo "$PORTS" | grep -qx "$W" || { err "پورت $W وجود ندارد."; return; }
- [ "$L" != "$W" ] || { err 'LAN و WAN نمی‌توانند یک پورت باشند.'; return; }
+ ask "$(t 'پورت LAN' 'LAN port')" "$( [ -n "$BR" ] && uci -q get "network.$BR.ports" | awk '{print $1}' || echo eth0)"; L="$REPLY"
+ ask "$(t 'پورت WAN (خالی = بدون WAN)' 'WAN port (empty = no WAN)')" "$(uci -q get network.wan.device || echo eth1)"; W="$REPLY"
+ echo "$PORTS" | grep -qx "$L" || { err "$(t 'این پورت وجود ندارد:' 'No such port:') $L"; return; }
+ [ -z "$W" ] || echo "$PORTS" | grep -qx "$W" || { err "$(t 'این پورت وجود ندارد:' 'No such port:') $W"; return; }
+ [ "$L" != "$W" ] || { err "$(t 'LAN و WAN نمی‌توانند یک پورت باشند.' 'LAN and WAN cannot use the same port.')"; return; }
  if [ -n "$BR" ]; then
   uci -q delete "network.$BR.ports"; uci add_list "network.$BR.ports=$L"
  else
@@ -96,66 +114,66 @@ set_ports() {
  fi
  uci commit network
  /etc/init.d/network reload >/dev/null 2>&1
- ok "LAN روی $L${W:+ و WAN روی $W} تنظیم شد."
+ ok "$(t 'تنظیم شد:' 'Set:') LAN = $L${W:+, WAN = $W}"
 }
 
 set_wan() {
- echo; echo "${B}اتصال اینترنت (WAN)${N}"
- echo '  1) DHCP — آدرس خودکار از مودم یا شبکه VMware (پیشنهادی)'
- echo '  2) IP ثابت'
+ echo; echo "${B}$(t 'اتصال اینترنت (WAN)' 'Internet connection (WAN)')${N}"
+ echo "  1) DHCP $D $(t 'آدرس خودکار از مودم یا شبکه VMware (پیشنهادی)' 'automatic address from the modem or VMware network (recommended)')"
+ echo "  2) $(t 'IP ثابت' 'Static IP')"
  echo '  3) PPPoE'
- ask 'انتخاب' 1
+ ask "$(t 'انتخاب' 'Choice')" 1
  case "$REPLY" in
   1) uci set network.wan.proto=dhcp
      for o in ipaddr netmask gateway username password; do uci -q delete "network.wan.$o"; done;;
   2) while :; do
-      ask 'IP' "$(uci -q get network.wan.ipaddr)"; WIP="$REPLY"; ask 'ماسک' "$(uci -q get network.wan.netmask || echo 255.255.255.0)"; WM="$REPLY"
+      ask 'IP' "$(uci -q get network.wan.ipaddr)"; WIP="$REPLY"; ask "$(t 'ماسک' 'Netmask')" "$(uci -q get network.wan.netmask || echo 255.255.255.0)"; WM="$REPLY"
       ask 'Gateway' "$(uci -q get network.wan.gateway)"; WG="$REPLY"
       valid_ip "$WIP" && valid_ip "$WM" && valid_ip "$WG" && break
-      err 'یکی از مقادیر نامعتبر است.'
+      err "$(t 'یکی از مقادیر نامعتبر است.' 'One of the values is invalid.')"
      done
-     ask 'DNS (با فاصله)' '1.1.1.1 9.9.9.9'; WD="$REPLY"
+     ask "$(t 'DNS (با فاصله)' 'DNS (space separated)')" '1.1.1.1 9.9.9.9'; WD="$REPLY"
      uci set network.wan.proto=static; uci set network.wan.ipaddr="$WIP"; uci set network.wan.netmask="$WM"; uci set network.wan.gateway="$WG"
      uci -q delete network.wan.dns; for D in $WD; do valid_ip "$D" && uci add_list network.wan.dns="$D"; done
      uci -q delete network.wan.username; uci -q delete network.wan.password;;
-  3) ask 'نام کاربری PPPoE' "$(uci -q get network.wan.username)"; PU="$REPLY"
-     printf 'رمز PPPoE: '; stty -echo 2>/dev/null; read -r PP; stty echo 2>/dev/null; echo
+  3) ask "$(t 'نام کاربری PPPoE' 'PPPoE username')" "$(uci -q get network.wan.username)"; PU="$REPLY"
+     printf '%s: ' "$(t 'رمز PPPoE' 'PPPoE password')"; stty -echo 2>/dev/null; read -r PP; stty echo 2>/dev/null; echo
      uci set network.wan.proto=pppoe; uci set network.wan.username="$PU"; uci set network.wan.password="$PP"
      for o in ipaddr netmask gateway; do uci -q delete "network.wan.$o"; done;;
-  *) err 'انتخاب نامعتبر'; return;;
+  *) err "$(t 'انتخاب نامعتبر' 'Invalid choice')"; return;;
  esac
  uci commit network
  ubus call network reload >/dev/null 2>&1; ifup wan >/dev/null 2>&1
- printf 'در حال اتصال'; for _ in 1 2 3 4 5 6 7 8 9 10; do
+ printf '%s' "$(t 'در حال اتصال' 'Connecting')"; for _ in 1 2 3 4 5 6 7 8 9 10; do
   WANIP="$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -q -e '@["ipv4-address"][0].address')"
   [ -n "$WANIP" ] && break; printf '.'; sleep 1
  done; echo
- if [ -n "$WANIP" ]; then ok "WAN متصل شد: $WANIP"; else warn 'هنوز آدرسی دریافت نشده؛ کابل یا تنظیمات شبکه VMware را بررسی کن.'; fi
+ if [ -n "$WANIP" ]; then ok "$(t 'WAN متصل شد:' 'WAN is up:') $WANIP"; else warn "$(t 'هنوز آدرسی دریافت نشده؛ کابل یا تنظیمات شبکه VMware را بررسی کن.' 'No address yet; check the cable or the VMware network settings.')"; fi
 }
 
 set_password() {
- echo; echo "${B}رمز مدیر (root)${N} — برای ورود به پنل و SSH."
+ echo; echo "${B}$(t 'رمز مدیر (root)' 'Admin password (root)')${N} $D $(t 'برای ورود به پنل و SSH.' 'for the web panel and SSH.')"
  passwd root
 }
 
 set_timezone() {
  echo; echo '  1) Asia/Tehran   2) UTC'
- ask 'انتخاب' 1
+ ask "$(t 'انتخاب' 'Choice')" 1
  case "$REPLY" in
   1) uci set system.@system[0].zonename='Asia/Tehran'; uci set system.@system[0].timezone='<+0330>-3:30';;
   2) uci set system.@system[0].zonename='UTC'; uci set system.@system[0].timezone='UTC0';;
   *) return;;
  esac
- uci commit system; /etc/init.d/system reload >/dev/null 2>&1; ok "منطقه زمانی: $(uci -q get system.@system[0].zonename)"
+ uci commit system; /etc/init.d/system reload >/dev/null 2>&1; ok "$(t 'منطقه زمانی:' 'Time zone:') $(uci -q get system.@system[0].zonename)"
 }
 
 quick() {
- echo; echo "${B}راه‌اندازی سریع${N} — سه مرحله: کارت‌های شبکه، IP ثابت، اینترنت، و رمز."
+ echo; echo "${B}$(t 'راه‌اندازی سریع' 'Quick setup')${N} $D $(t 'کارت‌های شبکه، IP ثابت، اینترنت و رمز.' 'network cards, static IP, internet and password.')"
  set_ports; set_lan; set_wan
  if grep -Eq '^root:(\*|!)?:' /etc/shadow 2>/dev/null; then set_password; fi
  mkdir -p /etc/netpilot; date +%s > /etc/netpilot/setup-done
  status
- echo; ok "اکنون از کامپیوتری در شبکه داخلی به http://$(lan_addr; echo "$LANIP")/ برو."
+ echo; ok "$(t 'اکنون از کامپیوتری در شبکه داخلی این آدرس را باز کن:' 'Now open this address from a computer on the LAN:') http://$(lan_addr; echo "$LANIP")/"
 }
 
 [ "$(id -u)" = 0 ] || { echo 'run as root'; exit 1; }
@@ -163,20 +181,21 @@ case "${1:-}" in
  --status) status; exit 0;;
  --quick) quick; exit 0;;
  '') :;;
- *) echo 'Usage: netpilot-setup [--status|--quick]'; exit 2;;
+ *) echo 'Usage: netpilot-setup [--lang en|fa] [--status|--quick]'; exit 2;;
 esac
 
 while :; do
  status
  echo
- echo "  ${B}1${N}) راه‌اندازی سریع (همه مراحل)"
- echo "  ${B}2${N}) IP ثابت شبکه داخلی"
- echo "  ${B}3${N}) اتصال اینترنت (DHCP / IP ثابت / PPPoE)"
- echo "  ${B}4${N}) نقش کارت‌های شبکه (LAN / WAN)"
- echo "  ${B}5${N}) رمز مدیر"
- echo "  ${B}6${N}) منطقه زمانی"
- echo "  ${B}0${N}) خروج"
- ask 'انتخاب' 0
+ echo "  ${B}1${N}) $(t 'راه‌اندازی سریع (همه مراحل)' 'Quick setup (all steps)')"
+ echo "  ${B}2${N}) $(t 'IP ثابت شبکه داخلی' 'Static LAN address')"
+ echo "  ${B}3${N}) $(t 'اتصال اینترنت (DHCP / IP ثابت / PPPoE)' 'Internet connection (DHCP / static IP / PPPoE)')"
+ echo "  ${B}4${N}) $(t 'نقش کارت‌های شبکه (LAN / WAN)' 'Network card roles (LAN / WAN)')"
+ echo "  ${B}5${N}) $(t 'رمز مدیر' 'Admin password')"
+ echo "  ${B}6${N}) $(t 'منطقه زمانی' 'Time zone')"
+ echo "  ${B}L${N}) $(t 'English' 'Farsi / Persian (readable over SSH)')"
+ echo "  ${B}0${N}) $(t 'خروج' 'Exit')"
+ ask "$(t 'انتخاب' 'Choice')" 0
  case "$REPLY" in
   1) quick; pause;;
   2) set_lan; pause;;
@@ -184,6 +203,7 @@ while :; do
   4) set_ports; pause;;
   5) set_password; pause;;
   6) set_timezone; pause;;
+  l|L) if [ "$NPL" = en ]; then NPL=fa; else NPL=en; fi; marks;;
   0|q) mkdir -p /etc/netpilot; [ -f /etc/netpilot/setup-done ] || date +%s > /etc/netpilot/setup-done; exit 0;;
  esac
 done
